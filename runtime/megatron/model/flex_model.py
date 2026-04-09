@@ -70,15 +70,19 @@ def initialize_comm_info(tensors_info, dst_stage, src_op_index=0, dst_op_index=0
         dst_op_index = 0
     tp_size = mpu.get_op_tp_size(src_op_index)
     dp_size = mpu.get_op_dp_size(src_op_index)
+    cp_size = mpu.get_op_cp_size(src_op_index)
+
     dst_tp_size = mpu.get_op_tp_size(dst_op_index)
     dst_dp_size = mpu.get_op_dp_size(dst_op_index)
+    dst_cp_size = mpu.get_op_cp_size(dst_op_index)
 
     ranks_in_this_stage = mpu.get_ranks_via_pipeline_stage(mpu.get_pipeline_model_parallel_rank())
     rank = torch.distributed.get_rank()
     for i in range(len(ranks_in_this_stage)):
         if rank == ranks_in_this_stage[i]:
+            dp_id = i // tp_size // cp_size
+            cp_id = (i // tp_size) % cp_size
             tp_id = i % tp_size
-            dp_id = i // tp_size
 
     recv_info = {
         "size": 0,
@@ -92,12 +96,14 @@ def initialize_comm_info(tensors_info, dst_stage, src_op_index=0, dst_op_index=0
         if key not in ["input_tensor"]:
             tp_split_dim = tensors_info[key]["tp_split_dim"]
             dp_split_dim = tensors_info[key]["dp_split_dim"]
+            cp_split_dim = tensors_info[key]["cp_split_dim"]
 
             num_tp_chunks = 1
             num_dp_chunks = 1
+            num_cp_chunks = 1
 
-            recv_info["tensors"][key] = {"tp_split_dim": tp_split_dim, "num_tp_chunks": num_tp_chunks, "dp_split_dim": dp_split_dim, "num_dp_chunks": num_dp_chunks}
-            send_info["tensors"][key] = {"tp_split_dim": tp_split_dim, "num_tp_chunks": num_tp_chunks, "tp_chunks_index": [0], "dp_split_dim": dp_split_dim, "num_dp_chunks": num_dp_chunks, "dp_chunks_index": [0]}
+            recv_info["tensors"][key] = {"tp_split_dim": tp_split_dim, "num_tp_chunks": num_tp_chunks, "dp_split_dim": dp_split_dim, "num_dp_chunks": num_dp_chunks, "cp_split_dim": cp_split_dim, "num_cp_chunks": num_cp_chunks }
+            send_info["tensors"][key] = {"tp_split_dim": tp_split_dim, "num_tp_chunks": num_tp_chunks, "tp_chunks_index": [0], "dp_split_dim": dp_split_dim, "num_dp_chunks": num_dp_chunks, "dp_chunks_index": [0], "cp_split_dim": cp_split_dim, "num_cp_chunks": num_cp_chunks, "cp_chunks_index": [0]}
 
             shape = tensors_info[key]["shape"]
 
@@ -105,6 +111,8 @@ def initialize_comm_info(tensors_info, dst_stage, src_op_index=0, dst_op_index=0
                 shape[tp_split_dim] //= tp_size
             if dp_split_dim != -1:
                 shape[dp_split_dim] //= dp_size
+            if cp_split_dim != -1:
+                shape[cp_split_dim] //= cp_size
 
             if dst_tp_size > tp_size:
                 ratio = dst_tp_size // tp_size
@@ -162,6 +170,38 @@ def initialize_comm_info(tensors_info, dst_stage, src_op_index=0, dst_op_index=0
                     send_info["tensors"][key]["dp_split_dim"] = 0
                     send_info["tensors"][key]["num_dp_chunks"] = num_dp_chunks
                     send_info["tensors"][key]["dp_chunks_index"] = [dp_id % num_dp_chunks]                
+
+            if dst_cp_size > cp_size:
+                ratio = dst_cp_size // cp_size
+                num_cp_chunks = ratio 
+
+                if cp_split_dim != -1:
+                    recv_info["tensors"][key]["cp_split_dim"] = cp_split_dim
+                    shape[cp_split_dim] //= ratio
+                else:
+                    recv_info["tensors"][key]["cp_split_dim"] = 0
+                    shape[0] //= ratio
+                recv_info["tensors"][key]["num_cp_chunks"] = num_cp_chunks
+
+                send_info["tensors"][key]["cp_split_dim"] = cp_split_dim
+                send_info["tensors"][key]["num_cp_chunks"] = num_cp_chunks
+                send_info["tensors"][key]["cp_chunks_index"] = range(num_cp_chunks)
+
+            if dst_cp_size < cp_size:
+                recv_info["tensors"][key]["cp_split_dim"] = cp_split_dim
+                recv_info["tensors"][key]["num_cp_chunks"] = num_cp_chunks
+
+                if cp_split_dim != -1:
+                    send_info["tensors"][key]["cp_split_dim"] = cp_split_dim
+                    send_info["tensors"][key]["num_cp_chunks"] = num_cp_chunks
+                    send_info["tensors"][key]["cp_chunks_index"] = range(num_cp_chunks)     
+                else:
+                    ratio = cp_size // dst_cp_size
+                    num_cp_chunks = ratio
+                    send_info["tensors"][key]["cp_split_dim"] = 0
+                    send_info["tensors"][key]["num_cp_chunks"] = num_cp_chunks
+                    send_info["tensors"][key]["cp_chunks_index"] = [cp_id % num_cp_chunks]   
+
 
             recv_info["tensors"][key]["shape"] = shape
             recv_info["size"] += reduce(operator.mul, shape, 1)
@@ -371,6 +411,9 @@ class FlexPipeModel(MegatronModule):
         self.input_tensor = None
         rank_in_pipeline = mpu.get_pipeline_model_parallel_rank()
         self.recompute_ops = args.recompute_ops[rank_in_pipeline]
+        if(len(self.recompute_ops) != len(full_model_op_list)):
+            self.recompute_ops = [0] * len(full_model_op_list)
+            print("warning: recompute_ops length mismatch, set to no recompute")
         self.checkpoint_activations = args.checkpoint_activations[rank_in_pipeline]
 
         full_model_op_list[0].prev_name = None

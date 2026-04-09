@@ -24,6 +24,7 @@
 """Flexible ops definition for FlexPipe."""
 import math
 import torch
+
 import torch.nn.functional as F
 import os
 import time 
@@ -43,13 +44,18 @@ from megatron.utils import debug_mem_report
 from megatron.utils import report_memory
 from megatron.model.utils import init_method_normal
 from functools import reduce
+import torch.nn.functional as F
 import operator
 import numpy as np 
 from megatron.mpu.mappings import tensor_adapter, new_copy_to_tensor_model_parallel_region, new_reduce_from_tensor_model_parallel_region
 from megatron.mpu.mappings import copy_to_tensor_model_parallel_region, prim_all_gather, prim_all_reduce, prim_split 
 from megatron.mpu.layers import set_tensor_model_parallel_attributes, _initialize_affine_weight_gpu
 from megatron.model.utils import init_method_normal
-
+from megatron.context_parallel.ring_context_parallel import ringattn_context_parallel
+from megatron.context_parallel.ulysses_context_parallel import UlyssesContextAttention, UlyssesContextAttention_kvpack
+from  flash_attn import flash_attn_func, flash_attn_varlen_kvpacked_func
+from megatron.ring_flash_attn import ring_flash_attn_varlen_kvpacked_func,zigzag_ring_flash_attn_varlen_kvpacked_func,stripe_flash_attn_kvpacked_func
+from megatron.memory_manager.memory import MemoryManager
 DEBUG_OUTPUT = os.environ.get("DEBUG_OUTPUT", '0') == '1'
 
 # flags required to enable jit fusion kernels
@@ -64,6 +70,12 @@ def bias_dropout_add(x, bias, residual, prob, training):
     out = residual + out
     return out
 
+def bias_dropout_add_npu(x, bias, residual, prob, training):
+    # type: (Tensor, Tensor, Tensor, float, bool) -> Tensor
+    # print("bias_dropout_add_npu")
+    out, mask = torch_npu._npu_dropout(x + bias, prob)
+    out = residual + out
+    return out
 
 def get_bias_dropout_add(training):
     def _bias_dropout_add(x, bias, residual, prob):
@@ -154,23 +166,49 @@ def gen_op(op_info, algo):
                             prev_name=op_info["prev_name"])   
 
     elif "embedding" in op_info["name"]:
-        op = Embedding(name=op_info["name"], 
+
+        if("v1" in op_info["name"]):
+               op = Embedding_v1(name=op_info["name"], 
                         op_index = op_info["op_index"], 
                         embedding_dropout_prob = op_info["embedding_dropout_prob"],
                         init_method = op_info["init_method"],
                         num_tokentypes = op_info["num_tokentypes"],
-                        prev_name=op_info["prev_name"])
+                        prev_name=op_info["prev_name"])     
+        else:
+                op = Embedding(name=op_info["name"], 
+                    op_index = op_info["op_index"], 
+                    embedding_dropout_prob = op_info["embedding_dropout_prob"],
+                    init_method = op_info["init_method"],
+                    num_tokentypes = op_info["num_tokentypes"],
+                    prev_name=op_info["prev_name"])
+            
     elif "layernorm" in op_info["name"]:
-        op = ParallelLayerNormOp(name=op_info["name"], 
-                                 op_index = op_info["op_index"], 
-                                 prev_name=op_info["prev_name"])
-    elif "attention-qkv" in op_info["name"]:
-        op = ParallelQKVOp(name=op_info["name"], 
+
+        if("v1" in op_info["name"]):
+            op = ParallelLayerNormOp_v1(name=op_info["name"], 
+                                    op_index = op_info["op_index"], 
+                                    prev_name=op_info["prev_name"])
+        else:
+            op = ParallelLayerNormOp(name=op_info["name"], 
                             op_index = op_info["op_index"], 
-                            init_method = op_info["init_method"],
-                            attention_type = op_info["attention_type"],
-                            algo = algo,
                             prev_name=op_info["prev_name"])
+
+    elif "attention-qkv" in op_info["name"]:
+
+        if("v1" in op_info["name"]):
+            op = ParallelQKVOp_v1(name=op_info["name"], 
+                                op_index = op_info["op_index"], 
+                                init_method = op_info["init_method"],
+                                attention_type = op_info["attention_type"],
+                                algo = algo,
+                                prev_name=op_info["prev_name"])
+        else:
+            op = ParallelQKVOp(name=op_info["name"], 
+                                op_index = op_info["op_index"], 
+                                init_method = op_info["init_method"],
+                                attention_type = op_info["attention_type"],
+                                algo = algo,
+                                prev_name=op_info["prev_name"])
     elif "attention-score" in op_info["name"]:
         op = ParallelAttentionScoreOp(name=op_info["name"], 
                                         op_index = op_info["op_index"],
@@ -183,9 +221,14 @@ def gen_op(op_info, algo):
                                         attn_mask_type = op_info["attn_mask_type"],
                                         prev_name=op_info["prev_name"])
     elif "post-attention-dropout" in op_info["name"] or "post-MLP-dropout" in op_info["name"]:
-        op = ParallelDropoutOp(name=op_info["name"], 
-                                 op_index = op_info["op_index"], 
-                                 prev_name=op_info["prev_name"])   
+        if("v1" in op_info["name"]):
+            op = ParallelDropoutOp_v1(name=op_info["name"], 
+                                    op_index = op_info["op_index"], 
+                                    prev_name=op_info["prev_name"])   
+        else:
+            op = ParallelDropoutOp(name=op_info["name"], 
+                                    op_index = op_info["op_index"], 
+                                    prev_name=op_info["prev_name"])   
     elif "attention-dropout" in op_info["name"]:
         op = ParallelSoftmaxDropoutOp(name=op_info["name"], 
                                  op_index = op_info["op_index"], 
@@ -217,6 +260,24 @@ def gen_op(op_info, algo):
                                  parallel_output = op_info["parallel_output"],
                                  init_method = op_info["init_method"],
                                  prev_name=op_info["prev_name"])
+    elif "enc-flash-attention" in op_info["name"]:
+        if(get_args().context_parallel_algo == "megatron_cp_algo"):
+            op = RingFlashAtten (name=op_info["name"], 
+                                    op_index = op_info["op_index"], 
+                                    prev_name=op_info["prev_name"])
+        elif(get_args().context_parallel_algo == "ulysses_cp_algo"):
+            if(get_args().packing is True):
+                op = UlyssesFlashAtten_kvpack (name=op_info["name"], 
+                                    op_index = op_info["op_index"], 
+                                    prev_name=op_info["prev_name"])
+            else:
+                op = UlyssesFlashAtten (name=op_info["name"], 
+                                    op_index = op_info["op_index"], 
+                                    prev_name=op_info["prev_name"])
+        else:
+            op = ParallelFlashAtten(name=op_info["name"], 
+                                    op_index = op_info["op_index"], 
+                                    prev_name=op_info["prev_name"])
     else:
         raise RuntimeError(f"operator {op_info['name']} is not supported.")
     return op
@@ -284,8 +345,8 @@ class Embedding(RopalaModule):
         ## tensor shape information
         if self.name == "encoder-embedding":
             # self.input_tensors_info = {"input_tensor": {"shape": [], "tp_split_dim": -1, "dp_split_dim": -1}}
-            self.input_tensors_info = {"enc_input_ids": {"shape": [args.micro_batch_size, args.seq_length], "tp_split_dim": -1, "dp_split_dim": -1},
-                                        "enc_position_ids": {"shape": [args.micro_batch_size, args.seq_length], "tp_split_dim": -1, "dp_split_dim": -1}}
+            self.input_tensors_info = {"enc_input_ids": {"shape": [args.micro_batch_size, args.seq_length], "tp_split_dim": -1, "dp_split_dim": -1, "cp_split_dim":1 },
+                                        "enc_position_ids": {"shape": [args.micro_batch_size, args.seq_length], "tp_split_dim": -1, "dp_split_dim": -1 , "cp_split_dim":1}}
             self.output_tensors_info = {"hidden_states": {"shape": [args.seq_length, args.micro_batch_size, args.hidden_size], "tp_split_dim": -1, "dp_split_dim": 1}}
             if args.model_name == "gpt":
                 self.shared_weights_info = {"word_embeddings": {"root": True, "sharing_with_ops": [13*args.num_layers +2], "shape": [args.padded_vocab_size, args.hidden_size], "tp_split_dim": 0, "dp_split_dim": -1}}
@@ -331,6 +392,8 @@ class Embedding(RopalaModule):
         self.init_method(self.tokentype_embeddings.weight)
 
     def forward(self, input_tensors, input_extra_tensors, output_extra_tensors, profiling=False):
+        # torch.cuda.synchronize()
+        # start_time = time.time()    
         output_tensors = {}
         args = get_args()
 
@@ -376,8 +439,168 @@ class Embedding(RopalaModule):
         output_tensors["hidden_states"] = embeddings
         if self.name == "decoder-embedding":
             output_tensors["encoder_output"] = input_tensors["encoder_output"].transpose(0, 1).contiguous()
-
+        # torch.cuda.synchronize()
+        # end_time = time.time()
+        # print(end_time-start_time)
         return output_tensors
+
+class Embedding_v1(RopalaModule):
+    """Language model embeddings.
+
+    Arguments:
+        hidden_size: hidden size
+        vocab_size: vocabulary size
+        max_sequence_length: maximum size of sequence. This
+                             is used for positional embedding
+        embedding_dropout_prob: dropout probability for embeddings
+        init_method: weight initialization method
+        num_tokentypes: size of the token-type embeddings. 0 value
+                        will ignore this embedding
+    """
+
+    def __init__(self, op_index,
+                 embedding_dropout_prob,
+                 init_method,
+                 num_tokentypes,
+                 name=None, prev_name=None):
+        super(Embedding_v1, self).__init__(op_index, name, prev_name)
+        args = get_args()
+        self.hidden_size = args.hidden_size
+        self.init_method = init_method
+        self.num_tokentypes = num_tokentypes
+    
+        # Word embeddings (parallel).
+        self.word_embeddings = mpu.VocabParallelEmbedding(
+            args.padded_vocab_size, self.hidden_size,
+            init_method=self.init_method)
+        self._word_embeddings_key = 'word_embeddings'
+
+        # Position embedding (serial).
+        self.position_embeddings = torch.nn.Embedding(
+            num_embeddings=args.max_position_embeddings, embedding_dim =self.hidden_size)
+        self._position_embeddings_key = 'position_embeddings'
+        # Initialize the position embeddings.
+        self.init_method(self.position_embeddings.weight)
+
+        # Token type embedding.
+        # Add this as an optional field that can be added through
+        # method call so we can load a pretrain model without
+        # token types and add them as needed.
+        self._tokentype_embeddings_key = 'tokentype_embeddings'
+        if self.num_tokentypes > 0:
+            self.tokentype_embeddings = torch.nn.Embedding(self.num_tokentypes,
+                                                        self.hidden_size)
+            # Initialize the token-type embeddings.
+            self.init_method(self.tokentype_embeddings.weight)
+        else:
+            self.tokentype_embeddings = None
+
+        # Embeddings dropout
+        self.embedding_dropout = torch.nn.Dropout(embedding_dropout_prob)
+        self.fp32_residual_connection = args.fp32_residual_connection
+
+        ## tensor shape information
+        if self.name == "encoder-embedding-v1":
+            # self.input_tensors_info = {"input_tensor": {"shape": [], "tp_split_dim": -1, "dp_split_dim": -1}}
+            self.input_tensors_info = {"enc_input_ids": {"shape": [args.micro_batch_size, args.seq_length], "tp_split_dim": -1, "dp_split_dim": -1, "cp_split_dim":1 },
+                                        "enc_position_ids": {"shape": [args.micro_batch_size, args.seq_length], "tp_split_dim": -1, "dp_split_dim": -1, "cp_split_dim":1 }}
+            self.output_tensors_info = {"hidden_states": {"shape": [args.seq_length, args.micro_batch_size, args.hidden_size], "tp_split_dim": -1, "dp_split_dim": 1, "cp_split_dim":0}}
+            if args.model_name == "gpt":
+                self.shared_weights_info = {"word_embeddings": {"root": True, "sharing_with_ops": [10*args.num_layers +2], "shape": [args.padded_vocab_size, args.hidden_size], "tp_split_dim": 0, "dp_split_dim": -1}}
+            elif args.model_name == "t5":
+                self.shared_weights_info = {"word_embeddings": {"root": True, "sharing_with_ops": [args.num_layers*10+2, args.num_layers*(10+21)+4], "shape": [args.padded_vocab_size, args.hidden_size], "tp_split_dim": 0, "dp_split_dim": -1},
+                                            "position_embeddings": {"root": True, "sharing_with_ops": [args.num_layers*10+2], "shape": [args.max_position_embeddings, args.hidden_size], "tp_split_dim": -1, "dp_split_dim": -1}}
+        elif self.name == "decoder-embedding":
+            self.input_tensors_info = {"encoder_output": {"shape": [args.micro_batch_size, args.seq_length, args.hidden_size], "tp_split_dim": -1, "dp_split_dim": 0}}
+            self.output_tensors_info = {"hidden_states": {"shape": [args.decoder_seq_length, args.micro_batch_size, args.hidden_size], "tp_split_dim": -1, "dp_split_dim": 1},
+                                        "encoder_output": {"shape": [args.seq_length, args.micro_batch_size, args.hidden_size], "tp_split_dim": -1, "dp_split_dim": 1}}
+            self.shared_weights_info ={"word_embeddings": {"root": False, "sharing_with_ops": [0], "shape": [args.padded_vocab_size, args.hidden_size], "tp_split_dim": 0, "dp_split_dim": -1},
+                                        "position_embeddings": {"root": False, "sharing_with_ops": [0], "shape": [args.max_position_embeddings, args.hidden_size], "tp_split_dim": -1, "dp_split_dim": -1}}
+        ## tensor resharding information
+        if self.name == "encoder-embedding-v1":
+            self.required_input_specs = {"enc_input_ids": {}, "enc_position_ids": {}}
+            self.output_specs = {"hidden_states": {"R": self.tp_size, "V": 1, "dims": [1, self.dp_size, 1]}}    
+            self.output_mats_info = {"hidden_states": {"from": "enc_input_ids", "trans":[4, 1, 2, 3, 0]}}  
+        elif self.name == "decoder-embedding":
+            self.required_input_specs = {"encoder_output": {}}
+            self.output_specs = {"hidden_states": {"R": self.tp_size, "V": 1, "dims": [1, self.dp_size, 1]},
+                                    "encoder_output": {}}    
+            self.output_mats_info = {"hidden_states": {"from": "encoder_output", "trans":[4, 1, 2, 3, 0]},
+                                    "encoder_output": {}}  
+
+        ## profiling information
+        self.weight_size = (args.padded_vocab_size * args.hidden_size)/self.tp_size + args.max_position_embeddings * args.hidden_size
+
+    def add_tokentype_embeddings(self, num_tokentypes):
+        """Add token-type embedding. This function is provided so we can add
+        token-type embeddings in case the pretrained model does not have it.
+        This allows us to load the model normally and then add this embedding.
+        """
+        if self.tokentype_embeddings is not None:
+            raise Exception('tokentype embeddings is already initialized')
+        if torch.distributed.get_rank() == 0:
+            print('adding embedding for {} tokentypes'.format(num_tokentypes),
+                  flush=True)
+        self.num_tokentypes = num_tokentypes
+        self.tokentype_embeddings = torch.nn.Embedding(num_tokentypes,
+                                                       self.hidden_size)
+        # Initialize the token-type embeddings.
+        args = get_args()
+        self.init_method(self.tokentype_embeddings.weight)
+
+    def forward(self, input_tensors, input_extra_tensors, output_extra_tensors, profiling=False):
+        # torch.cuda.synchronize()
+        # start_time = time.time()    
+        output_tensors = {}
+        args = get_args()
+
+        if self.name == "encoder-embedding-v1":
+            input_ids = input_tensors["enc_input_ids"]
+            position_ids = input_tensors["enc_position_ids"]
+        elif self.name == "decoder-embedding":
+            # input_ids = input_tensors["dec_input_ids"]
+            # position_ids = input_tensors["dec_position_ids"]   
+            def t5_position_ids(token_ids):
+                # Create position ids
+                seq_length = token_ids.size(1)
+                position_ids = torch.arange(seq_length, dtype=torch.long,
+                                            device=token_ids.device)
+                position_ids = position_ids.unsqueeze(0).expand_as(token_ids)
+
+                return position_ids
+            input_ids = torch.rand((args.micro_batch_size//self.dp_size, args.decoder_seq_length), requires_grad=False, device=torch.cuda.current_device()).long() * args.padded_vocab_size                    
+            position_ids = t5_position_ids(input_ids)
+
+        tokentype_ids=None
+
+        words_embeddings = self.word_embeddings(input_ids)
+        position_embeddings = self.position_embeddings(position_ids)
+        embeddings = words_embeddings + position_embeddings
+
+        if tokentype_ids is not None:
+            assert self.tokentype_embeddings is not None
+            embeddings = embeddings + self.tokentype_embeddings(tokentype_ids)
+        else:
+            assert self.tokentype_embeddings is None
+
+        # Dropout.
+        embeddings = self.embedding_dropout(embeddings)
+
+        # transpose
+        if self.fp32_residual_connection:
+            embeddings = embeddings.transpose(0, 1).contiguous().float()
+        # Otherwise, leave it as is.
+        else:
+            embeddings = embeddings.transpose(0, 1).contiguous()
+
+        output_tensors["hidden_states"] = embeddings
+        if self.name == "decoder-embedding":
+            output_tensors["encoder_output"] = input_tensors["encoder_output"].transpose(0, 1).contiguous()
+        # torch.cuda.synchronize()
+        # end_time = time.time()
+        # print(end_time-start_time)
+        return output_tensors
+
 
 class ParallelLayerNormOp(RopalaModule):
     def __init__(self, op_index, name=None, prev_name=None):
@@ -401,7 +624,7 @@ class ParallelLayerNormOp(RopalaModule):
             extra_tensor_send_to = 4                        
         else:
             extra_tensor_name = None
-
+        # print(self.name ,extra_tensor_name)
         # if "enc" in self.name:
         hidden_states_size = [args.seq_length, args.micro_batch_size, args.hidden_size]
         if "dec" in self.name: 
@@ -409,20 +632,20 @@ class ParallelLayerNormOp(RopalaModule):
             encoder_output_size = [args.seq_length, args.micro_batch_size, args.hidden_size]
 
         ## tensor shape information
-        self.input_tensors_info = {"hidden_states": {"shape": list(hidden_states_size), "tp_split_dim": -1, "dp_split_dim": 1}}
-        self.output_tensors_info = {"hidden_states": {"shape": list(hidden_states_size), "tp_split_dim": -1, "dp_split_dim": 1}}
+        self.input_tensors_info = {"hidden_states": {"shape": list(hidden_states_size), "tp_split_dim": -1, "dp_split_dim": 1, "cp_split_dim": 0 }}
+        self.output_tensors_info = {"hidden_states": {"shape": list(hidden_states_size), "tp_split_dim": -1, "dp_split_dim": 1, "cp_split_dim": 0 }}
         
         if args.model_name == "gpt" and self.name == "final-layernorm":
-            self.output_tensors_info = {"hidden_states": {"shape": [args.micro_batch_size, args.seq_length, args.hidden_size], "tp_split_dim": -1, "dp_split_dim": 0}}
+            self.output_tensors_info = {"hidden_states": {"shape": [args.micro_batch_size, args.seq_length, args.hidden_size], "tp_split_dim": -1, "dp_split_dim": 0, "cp_split_dim":1}}
         elif args.model_name == "t5" and self.name == "enc-final-layernorm":
-            self.output_tensors_info = {"encoder_output": {"shape": [args.micro_batch_size, args.seq_length, args.hidden_size], "tp_split_dim": -1, "dp_split_dim": 0}}
+            self.output_tensors_info = {"encoder_output": {"shape": [args.micro_batch_size, args.seq_length, args.hidden_size], "tp_split_dim": -1, "dp_split_dim": 0, "cp_split_dim":1}}
 
         if "dec" in self.name:
             self.input_tensors_info["encoder_output"] = {"shape": list(encoder_output_size), "tp_split_dim": -1, "dp_split_dim": 1}
             self.output_tensors_info["encoder_output"] = {"shape": list(encoder_output_size), "tp_split_dim": -1, "dp_split_dim": 1}
 
         if extra_tensor_name is not None:
-            self.output_extra_tensors_info = {extra_tensor_name: {"shape": list(hidden_states_size), "tp_split_dim": -1, "dp_split_dim": 1, "send_to": extra_tensor_send_to}}
+            self.output_extra_tensors_info = {extra_tensor_name: {"shape": list(hidden_states_size), "tp_split_dim": -1, "dp_split_dim": 1, "send_to": extra_tensor_send_to, "cp_split_dim": 0}}
         ## tensor resharding information
         self.required_input_specs = {"hidden_states": {"R": self.tp_size, "V": 1, "dims": [1, self.dp_size, 1]} }
         if args.model_name == "gpt" and self.name == "final-layernorm":
@@ -444,6 +667,8 @@ class ParallelLayerNormOp(RopalaModule):
             self.output_mats_info["encoder_output"] = {}
 
     def forward(self, input_tensors, input_extra_tensors, output_extra_tensors, profiling=False):
+        # torch.cuda.synchronize()
+        # start_time = time.time()  
         output_tensors = {}
 
         if "final-layernorm" in self.name:
@@ -469,7 +694,106 @@ class ParallelLayerNormOp(RopalaModule):
             output_tensors["encoder_output"] = layernorm_output
         else:
             output_tensors["hidden_states"] = layernorm_output
+        # torch.cuda.synchronize()
+        # end_time = time.time()
+        # print(end_time-start_time)
+        return output_tensors
 
+class ParallelLayerNormOp_v1(RopalaModule):
+    def __init__(self, op_index, name=None, prev_name=None):
+        super(ParallelLayerNormOp_v1, self).__init__(op_index, name, prev_name)
+        args = get_args()
+        self.input_layernorm = LayerNorm(
+            args.hidden_size,
+            eps=args.layernorm_epsilon)
+
+        if self.name in ["enc-1st-layernorm-v1", "dec-1st-layernorm"]:
+            extra_tensor_name = "hidden_states_1"
+            extra_tensor_send_to = 4
+        elif self.name == "enc-2nd-layernorm-v1":
+            extra_tensor_name = "hidden_states_2"
+            extra_tensor_send_to = 4
+        elif self.name == "dec-2nd-layernorm":
+            extra_tensor_name = "hidden_states_2"
+            extra_tensor_send_to = 7    
+        elif self.name == "dec-3rd-layernorm":
+            extra_tensor_name = "hidden_states_3"
+            extra_tensor_send_to = 4                        
+        else:
+            extra_tensor_name = None
+
+        # if "enc" in self.name:
+        hidden_states_size = [args.seq_length, args.micro_batch_size, args.hidden_size]
+        if "dec" in self.name: 
+            hidden_states_size = [args.decoder_seq_length, args.micro_batch_size, args.hidden_size]
+            encoder_output_size = [args.seq_length, args.micro_batch_size, args.hidden_size]
+
+        ## tensor shape information
+        self.input_tensors_info = {"hidden_states": {"shape": list(hidden_states_size), "tp_split_dim": -1, "dp_split_dim": 1, "cp_split_dim": 0}}
+        self.output_tensors_info = {"hidden_states": {"shape": list(hidden_states_size), "tp_split_dim": -1, "dp_split_dim": 1, "cp_split_dim": 0}}
+        
+        if args.model_name == "gpt" and self.name == "final-layernorm":
+            self.output_tensors_info = {"hidden_states": {"shape": [args.micro_batch_size, args.seq_length, args.hidden_size], "tp_split_dim": -1, "dp_split_dim": 0, "cp_split_dim":1}}
+        elif args.model_name == "t5" and self.name == "enc-final-layernorm":
+            self.output_tensors_info = {"encoder_output": {"shape": [args.micro_batch_size, args.seq_length, args.hidden_size], "tp_split_dim": -1, "dp_split_dim": 0, "cp_split_dim":1}}
+
+        if "dec" in self.name:
+            self.input_tensors_info["encoder_output"] = {"shape": list(encoder_output_size), "tp_split_dim": -1, "dp_split_dim": 1}
+            self.output_tensors_info["encoder_output"] = {"shape": list(encoder_output_size), "tp_split_dim": -1, "dp_split_dim": 1}
+
+        if extra_tensor_name is not None:
+            self.output_extra_tensors_info = {extra_tensor_name: {"shape": list(hidden_states_size), "tp_split_dim": -1, "dp_split_dim": 1, "send_to": extra_tensor_send_to, "cp_split_dim": 0}}
+        ## tensor resharding information
+        self.required_input_specs = {"hidden_states": {"R": self.tp_size, "V": 1, "dims": [1, self.dp_size, 1]} }
+        if args.model_name == "gpt" and self.name == "final-layernorm":
+            self.output_specs = {"hidden_states": {"R": self.tp_size, "V": 1, "dims": [self.dp_size, 1, 1]}} 
+            self.output_mats_info = {"hidden_states": {"from": "hidden_states", "trans":[0, 1, 3, 2, 4]}}   
+        elif args.model_name == "t5" and self.name == "enc-final-layernorm":
+            self.output_specs = {"encoder_output": {"R": self.tp_size, "V": 1, "dims": [self.dp_size, 1, 1]}} 
+            self.output_mats_info = {"encoder_output": {"from": "hidden_states", "trans":[0, 1, 3, 2, 4]}}              
+        else:
+            self.output_specs = {"hidden_states": {"R": self.tp_size, "V": 1, "dims": [1, self.dp_size, 1]}} 
+            self.output_mats_info = {"hidden_states": {"from": "hidden_states", "trans":[0, 1, 2, 3, 4]}}
+        if extra_tensor_name is not None:
+            self.output_extra_specs = {extra_tensor_name: {"R": self.tp_size, "V": 1, "dims": [1, self.dp_size, 1]}} 
+            self.output_extra_mats_info = {extra_tensor_name: {"from": "hidden_states", "trans":[0, 1, 2, 3, 4]}}
+
+        if "dec" in self.name:
+            self.required_input_specs["encoder_output"] = {}
+            self.output_specs["encoder_output"] = {}
+            self.output_mats_info["encoder_output"] = {}
+
+    def forward(self, input_tensors, input_extra_tensors, output_extra_tensors, profiling=False):
+        # torch.cuda.synchronize()
+        # start_time = time.time()  
+        output_tensors = {}
+
+        if "final-layernorm" in self.name:
+            input_tensors["hidden_states"] = input_tensors["hidden_states"].transpose(0, 1).contiguous()
+        if "dec" in self.name:
+            output_tensors["encoder_output"] = input_tensors["encoder_output"]
+
+        for key in sorted(self.output_extra_tensors_info):
+            if self.output_extra_tensors_info[key]["cross_stage"]:
+                output_extra_tensors[key] = input_tensors["hidden_states"]
+                input_extra_tensors[key] = input_tensors["hidden_states"] 
+            else:
+                input_extra_tensors[key] = input_tensors["hidden_states"]     
+
+            if "1st" in self.name: 
+                self.new_input_extra_tensors = {"hidden_states_1"}            
+            elif "2nd" in self.name:
+                self.new_input_extra_tensors = {"hidden_states_2"}     
+
+        layernorm_output = self.input_layernorm(input_tensors["hidden_states"])
+
+        if self.name == "enc-final-layernorm": # this is for T5 model, the last layernorm of encoders.
+            output_tensors["encoder_output"] = layernorm_output
+        else:
+            output_tensors["hidden_states"] = layernorm_output
+        # torch.cuda.synchronize()
+        # end_time = time.time()
+        # print(end_time-start_time)
         return output_tensors
 
 class ParallelQKVOp(RopalaModule):
@@ -573,10 +897,10 @@ class ParallelQKVOp(RopalaModule):
         ## shape information
         if self.name == "enc-attention-qkv":
             extra_tensor_name = "value_layer"
-            self.input_tensors_info = {"hidden_states": {"shape": [args.seq_length, args.micro_batch_size, args.hidden_size], "tp_split_dim": -1, "dp_split_dim": 1}}
-            self.output_tensors_info = {"query_layer": {"shape": [args.seq_length, args.micro_batch_size, args.num_attention_heads, args.kv_channels], "tp_split_dim": 2, "dp_split_dim": 1},
-                                        "key_layer": {"shape": [args.seq_length, args.micro_batch_size, args.num_attention_heads, args.kv_channels], "tp_split_dim": 2, "dp_split_dim": 1}}
-            self.output_extra_tensors_info = {extra_tensor_name: {"shape": [args.seq_length, args.micro_batch_size, args.num_attention_heads, args.kv_channels], "tp_split_dim": 2, "dp_split_dim": 1, "send_to": 4}} 
+            self.input_tensors_info = {"hidden_states": {"shape": [args.seq_length, args.micro_batch_size, args.hidden_size], "tp_split_dim": -1, "dp_split_dim": 1, "cp_split_dim":0}}
+            self.output_tensors_info = {"query_layer": {"shape": [args.seq_length, args.micro_batch_size, args.num_attention_heads, args.kv_channels], "tp_split_dim": 2, "dp_split_dim": 1, "cp_split_dim":0},
+                                        "key_layer": {"shape": [args.seq_length, args.micro_batch_size, args.num_attention_heads, args.kv_channels], "tp_split_dim": 2, "dp_split_dim": 1, "cp_split_dim":0}}
+            self.output_extra_tensors_info = {extra_tensor_name: {"shape": [args.seq_length, args.micro_batch_size, args.num_attention_heads, args.kv_channels], "tp_split_dim": 2, "dp_split_dim": 1, "send_to": 4, "cp_split_dim": 0}} 
         elif self.name == "dec-attention-qkv-1":
             extra_tensor_name = "value_layer_1"
             self.input_tensors_info = {"hidden_states": {"shape": [args.decoder_seq_length, args.micro_batch_size, args.hidden_size], "tp_split_dim": -1, "dp_split_dim": 1},
@@ -637,7 +961,8 @@ class ParallelQKVOp(RopalaModule):
         self.weight_size = args.hidden_size * projection_size * 3 / self.tp_size     
 
     def forward(self, input_tensors, input_extra_tensors, output_extra_tensors, profiling=False):
-
+        # torch.cuda.synchronize()
+        # start_time = time.time() 
         output_tensors = {}        
         hidden_states = input_tensors["hidden_states"]
         if self.resharding and self.algo == "column":
@@ -705,7 +1030,248 @@ class ParallelQKVOp(RopalaModule):
 
         if self.resharding:
             self.new_input_extra_tensors = {"value_layer"}    
+        # torch.cuda.synchronize()
+        # end_time = time.time()
+        # print(end_time-start_time)
+        return output_tensors
 
+class ParallelQKVOp_v1(RopalaModule):
+    def __init__(self, init_method,
+                 attention_type, op_index, algo=0, name=None, prev_name=None):
+        super(ParallelQKVOp_v1, self).__init__(op_index, name, prev_name)
+        args = get_args()
+
+        projection_size = args.kv_channels * args.num_attention_heads
+        self.attention_type = attention_type
+        if algo == 0:
+            self.algo = "column"
+        elif algo == 1:
+            self.algo = "row"
+        else:
+            raise RuntimeError("algo not implemented.")
+
+        rank_in_pipeline = mpu.get_pipeline_model_parallel_rank()
+        if args.resharding_stages[rank_in_pipeline]:
+            self.resharding = True
+            if attention_type == AttnType.self_attn:
+                if self.algo == "column":
+                    self.query_key_value = mpu.NewColumnParallelLinear(
+                        args.hidden_size,
+                        3 * projection_size,
+                        self.tp_size,
+                        gather_output=False,
+                        init_method=init_method)
+                elif self.algo == "row":
+                    self.query_key_value = mpu.NewRowParallelLinear(
+                        args.hidden_size,
+                        3 * projection_size,
+                        self.tp_size,
+                        init_method=init_method)            
+            else:
+                raise RuntimeError("flexible GEMM partition is not implemented for T5 yet.")
+                assert attention_type == AttnType.cross_attn
+                if self.algo == "column":
+                    self.query = mpu.NewColumnParallelLinear(
+                        args.hidden_size,
+                        projection_size,
+                        self.tp_size,
+                        gather_output=False,
+                        init_method=init_method)
+                elif self.algo == "row":
+                    self.query = mpu.NewRowParallelLinear(
+                        args.hidden_size,
+                        projection_size,
+                        self.tp_size,
+                        init_method=init_method,
+                        skip_bias_add=False)     
+
+                if self.algo == "column":
+                    self.key_value = mpu.NewColumnParallelLinear(
+                        args.hidden_size,
+                        2 * projection_size,
+                        self.tp_size,
+                        gather_output=False,
+                        init_method=init_method)
+                elif self.algo == "row":
+                    self.key_value = mpu.NewRowParallelLinear(
+                        args.hidden_size,
+                        2 * projection_size,
+                        self.tp_size,
+                        init_method=init_method,
+                        skip_bias_add=True)                                
+            world_size = self.tp_size
+        else:
+            self.resharding = False
+            # Strided linear layer.
+            if attention_type == AttnType.self_attn:
+                self.query_key_value = mpu.ColumnParallelLinear(
+                    args.hidden_size,
+                    3 * projection_size,
+                    gather_output=False,
+                    init_method=init_method)
+            else:
+                assert attention_type == AttnType.cross_attn
+                self.query = mpu.ColumnParallelLinear(
+                    args.hidden_size,
+                    projection_size,
+                    gather_output=False,
+                    init_method=init_method)
+
+                self.key_value = mpu.ColumnParallelLinear(
+                    args.hidden_size,
+                    2 * projection_size,
+                    gather_output=False,
+                    init_method=init_method)
+            world_size = mpu.get_tensor_model_parallel_world_size()
+
+        self.num_attention_heads_per_partition = mpu.divide(
+            args.num_attention_heads, world_size)
+        self.hidden_size_per_partition = mpu.divide(projection_size,
+                                                    world_size)
+        self.hidden_size_per_attention_head = mpu.divide(
+            projection_size, args.num_attention_heads)
+
+        if self.algo == "row":
+            assert self.resharding is True        
+        ## shape information
+        if self.name == "enc-attention-qkv-v1":
+            extra_tensor_name = "value_layer"
+            self.input_tensors_info = {"hidden_states": {"shape": [args.seq_length, args.micro_batch_size, args.hidden_size], "tp_split_dim": -1, "dp_split_dim": 1 ,"cp_split_dim":0}}
+            self.output_tensors_info = {"query_layer": {"shape": [args.seq_length, args.micro_batch_size, args.num_attention_heads, args.kv_channels], "tp_split_dim": 2, "dp_split_dim": 1,"cp_split_dim":0},
+                                        "key_layer": {"shape": [args.seq_length, args.micro_batch_size, args.num_attention_heads, args.kv_channels], "tp_split_dim": 2, "dp_split_dim": 1,"cp_split_dim":0}}
+            self.output_extra_tensors_info = {extra_tensor_name: {"shape": [args.seq_length, args.micro_batch_size, args.num_attention_heads, args.kv_channels], "tp_split_dim": 2, "dp_split_dim": 1, "send_to": 1,"cp_split_dim":0}} 
+        elif self.name == "dec-attention-qkv-1":
+            extra_tensor_name = "value_layer_1"
+            self.input_tensors_info = {"hidden_states": {"shape": [args.decoder_seq_length, args.micro_batch_size, args.hidden_size], "tp_split_dim": -1, "dp_split_dim": 1},
+                                        "encoder_output": {"shape": [args.seq_length, args.micro_batch_size, args.hidden_size], "tp_split_dim": -1, "dp_split_dim": 1}}
+            self.output_tensors_info = {
+                "query_layer": {"shape": [args.decoder_seq_length, args.micro_batch_size, args.num_attention_heads, args.kv_channels], "tp_split_dim": 2, "dp_split_dim": 1},
+                "key_layer": {"shape": [args.decoder_seq_length, args.micro_batch_size, args.num_attention_heads, args.kv_channels], "tp_split_dim": 2, "dp_split_dim": 1},
+                "encoder_output": {"shape": [args.seq_length, args.micro_batch_size, args.hidden_size], "tp_split_dim": -1, "dp_split_dim": 1}
+            }
+            self.output_extra_tensors_info = {
+                extra_tensor_name: {"shape": [args.decoder_seq_length, args.micro_batch_size, args.num_attention_heads, args.kv_channels], "tp_split_dim": 2, "dp_split_dim": 1, "send_to": 4}
+            }  
+        elif self.name == "dec-attention-qkv-2":
+            extra_tensor_name = "value_layer_2"
+            self.input_tensors_info = {
+                "hidden_states": {"shape": [args.decoder_seq_length, args.micro_batch_size, args.hidden_size], "tp_split_dim": -1, "dp_split_dim": 1},
+                "encoder_output": {"shape": [args.seq_length, args.micro_batch_size, args.hidden_size], "tp_split_dim": -1, "dp_split_dim": 1}
+            }
+            self.output_tensors_info = {
+                "query_layer": {"shape": [args.decoder_seq_length, args.micro_batch_size, args.num_attention_heads, args.kv_channels], "tp_split_dim": 2, "dp_split_dim": 1},
+                "key_layer": {"shape": [args.seq_length, args.micro_batch_size, args.num_attention_heads, args.kv_channels], "tp_split_dim": 2, "dp_split_dim": 1},
+                "encoder_output": {"shape": [args.seq_length, args.micro_batch_size, args.hidden_size], "tp_split_dim": -1, "dp_split_dim": 1}
+            }
+            self.output_extra_tensors_info = {
+                extra_tensor_name: {"shape": [args.seq_length, args.micro_batch_size, args.num_attention_heads, args.kv_channels], "tp_split_dim": 2, "dp_split_dim": 1, "send_to": 4}
+            }
+        ## resharding information
+        if self.algo == "column":
+            self.required_input_specs = {"hidden_states": {"R": self.tp_size, "V": 1, "dims": [1, self.dp_size, 1]} }      
+            self.output_specs = {"query_layer": {"R": 1, "V": 1, "dims": [1, self.dp_size, self.tp_size]},
+                                "key_layer": {"R": 1, "V": 1, "dims": [1, self.dp_size, self.tp_size]}}     
+            self.output_mats_info = {"query_layer": {"from": "hidden_states", "trans":[4, 1, 2, 3, 0]},
+                                    "key_layer": {"from": "hidden_states", "trans":[4, 1, 2, 3, 0]}}    
+            self.output_extra_specs = {extra_tensor_name: {"R": 1, "V": 1, "dims": [1, self.dp_size, self.tp_size]}} 
+            self.output_extra_mats_info = {extra_tensor_name: {"from": "hidden_states", "trans":[4, 1, 2, 3, 0]}}
+        elif self.algo == "row":
+            self.required_input_specs = {"hidden_states": {"R": 1, "V": 1, "dims": [1, self.dp_size, self.tp_size]}}      
+            self.output_specs = {"query_layer": {"R": self.tp_size, "V": 1, "dims": [1, self.dp_size, 1]},
+                                "key_layer": {"R": self.tp_size, "V": 1, "dims": [1, self.dp_size, 1]}}     
+            self.output_mats_info = {"query_layer": {"from": "hidden_states", "trans":[4, 1, 2, 3, 0]},
+                                    "key_layer": {"from": "hidden_states", "trans":[4, 1, 2, 3, 0]}} 
+            self.output_extra_specs = {extra_tensor_name: {"R": self.tp_size, "V": 1, "dims": [1, self.dp_size, 1]}} 
+            self.output_extra_mats_info = {extra_tensor_name: {"from": "hidden_states", "trans":[4, 1, 2, 3, 0]}}
+        if self.name =="dec-attention-qkv-1":
+            self.required_input_specs["encoder_output"] = {}
+            self.output_specs["encoder_output"] = {}
+            self.output_mats_info["encoder_output"] = {}    
+        elif  self.name =="dec-attention-qkv-2":     
+            if self.algo == "column":  
+                self.required_input_specs["encoder_output"] = {"R": self.tp_size, "V": 1, "dims": [1, self.dp_size, 1]}
+                self.output_specs["encoder_output"] = {"R": self.tp_size, "V": 1, "dims": [1, self.dp_size, 1]}
+                self.output_mats_info["encoder_output"] = {"from": "encoder_output", "trans":[0, 1, 2, 3, 4]}
+            elif self.algo == "row":  
+                self.required_input_specs["encoder_output"] = {"R": 1, "V": 1, "dims": [1, self.dp_size, self.tp_size]}
+                self.output_specs["encoder_output"] = {"R": 1, "V": 1, "dims": [1, self.dp_size, self.tp_size]}
+                self.output_mats_info["encoder_output"] = {"from": "encoder_output", "trans":[0, 1, 2, 3, 4]}                
+        ## profiling
+        self.weight_size = args.hidden_size * projection_size * 3 / self.tp_size     
+
+    def forward(self, input_tensors, input_extra_tensors, output_extra_tensors, profiling=False):
+        # torch.cuda.synchronize()
+        # start_time = time.time() 
+        output_tensors = {}        
+        hidden_states = input_tensors["hidden_states"]
+        if self.resharding and self.algo == "column":
+            hidden_states = new_copy_to_tensor_model_parallel_region(self.op_index, hidden_states, self.required_input_specs["hidden_states"], self.input_mats["hidden_states"])
+            
+        # hidden_states: [sq, b, h]
+        # =====================
+        # Query, Key, and Value
+        # =====================
+
+        if self.attention_type == AttnType.self_attn:
+            # Attention heads [sq, b, h] --> [sq, b, (np * 3 * hn)]
+            mixed_x_layer, _ = self.query_key_value(hidden_states)
+
+            if self.resharding and self.algo == "row":
+                output_mats = self.input_mats["hidden_states"].transpose([4, 1, 2, 3, 0])
+                mixed_x_layer = new_reduce_from_tensor_model_parallel_region(self.op_index, mixed_x_layer, self.output_specs["query_layer"], output_mats)
+
+            # [sq, b, (np * 3 * hn)] --> [sq, b, np, 3 * hn]
+            if self.algo == "column":
+                new_tensor_shape = mixed_x_layer.size()[:-1] + \
+                    (self.num_attention_heads_per_partition,
+                    3 * self.hidden_size_per_attention_head)
+            elif self.algo == "row":
+                new_tensor_shape = mixed_x_layer.size()[:-1] + \
+                    (self.num_attention_heads_per_partition * self.tp_size,
+                    3 * self.hidden_size_per_attention_head)                
+            mixed_x_layer = mixed_x_layer.view(*new_tensor_shape)
+            # [sq, b, np, 3 * hn] --> 3 [sq, b, np, hn]
+            (query_layer,
+             key_layer,
+             value_layer) = mpu.split_tensor_along_last_dim(mixed_x_layer, 3, contiguous_split_chunks=True)
+        else:
+            
+            encoder_output = input_tensors["encoder_output"]
+            # Attention heads [sk, b, h] --> [sk, b, (np * 2 * hn)]
+            mixed_kv_layer, _ = self.key_value(encoder_output)
+            # [sk, b, (np * 2 * hn)] --> [sk, b, np, 2 * hn]
+            new_tensor_shape = mixed_kv_layer.size()[:-1] + \
+                (self.num_attention_heads_per_partition,
+                 2 * self.hidden_size_per_attention_head)
+            mixed_kv_layer = mixed_kv_layer.view(*new_tensor_shape)
+            # [sk, b, np, 2 * hn] --> 2 [sk, b, np, hn]
+            (key_layer,
+             value_layer) = mpu.split_tensor_along_last_dim(mixed_kv_layer, 2, contiguous_split_chunks=True)
+            # Attention head [sq, b, h] --> [sq, b, hp]
+            query_layer, _ = self.query(hidden_states)
+            # [sq, b, hp] --> [sq, b, np, hn]
+            new_tensor_shape = query_layer.size()[:-1] + \
+                (self.num_attention_heads_per_partition,
+                 self.hidden_size_per_attention_head)
+            query_layer = query_layer.view(*new_tensor_shape)
+
+        output_tensors["query_layer"] = query_layer
+        output_tensors["key_layer"] = key_layer
+
+        for key in sorted(self.output_extra_tensors_info):
+            if self.output_extra_tensors_info[key]["cross_stage"]:
+                output_extra_tensors[key] = value_layer
+                input_extra_tensors[key] = value_layer
+            else:
+                input_extra_tensors[key] = value_layer
+        if "dec" in self.name:
+            output_tensors["encoder_output"] = input_tensors["encoder_output"]
+
+        if self.resharding:
+            self.new_input_extra_tensors = {"value_layer"}    
+        # torch.cuda.synchronize()
+        # end_time = time.time()
+        # print(end_time-start_time)
         return output_tensors
 
 class ParallelAttentionScoreOp(RopalaModule):
@@ -763,6 +1329,8 @@ class ParallelAttentionScoreOp(RopalaModule):
             self.output_mats_info["encoder_output"] = {}
 
     def forward(self, input_tensors, input_extra_tensors, output_extra_tensors, profiling=False):
+        # torch.cuda.synchronize()
+        # start_time = time.time() 
         output_tensors = {}        
         query_layer = input_tensors["query_layer"]
         key_layer = input_tensors["key_layer"]
@@ -803,7 +1371,9 @@ class ParallelAttentionScoreOp(RopalaModule):
 
         if "dec" in self.name:
             output_tensors["encoder_output"] = input_tensors["encoder_output"]        
-
+        # torch.cuda.synchronize()
+        # end_time = time.time()
+        # print(end_time-start_time)
         return output_tensors
 
 class ParallelSoftmaxFusionOp(RopalaModule):
@@ -863,28 +1433,35 @@ class ParallelSoftmaxFusionOp(RopalaModule):
             self.output_mats_info["encoder_output"] = {}
 
     def forward(self, input_tensors, input_extra_tensors, output_extra_tensors, profiling=False):
+        # torch.cuda.synchronize()
+        # start_time = time.time() 
         args = get_args()
         timers = get_timers()
         output_tensors = {}                  
         hidden_states = input_tensors["hidden_states"]
         micro_batch_size = args.micro_batch_size // self.dp_size
+        seq_len = int(hidden_states.size()[3])
         if self.name == "enc-attention-softmax":          
-            attention_mask = input_extra_tensors["enc_attention_mask"][0:micro_batch_size, :, :, :]
+            shape_0 = input_extra_tensors["enc_attention_mask"].shape[0]
+            attention_mask = input_extra_tensors["enc_attention_mask"][0:shape_0//self.dp_size, :, :seq_len, :seq_len]
         elif self.name == "dec-attention-softmax-1":
-            attention_mask = input_extra_tensors["dec_attention_mask"][0:micro_batch_size, :, :, :]  
+            attention_mask = input_extra_tensors["dec_attention_mask"][0:micro_batch_size, :, :seq_len, :seq_len]  
         elif self.name == "dec-attention-softmax-2":
-            attention_mask = input_extra_tensors["enc_dec_attention_mask"][0:micro_batch_size, :, :, :]    
-        # ===========================
+            attention_mask = input_extra_tensors["enc_dec_attention_mask"][0:micro_batch_size, :, :seq_len, :seq_len] 
+
+        # ============  ===============
         # Attention probs and dropout
         # ===========================
-
+        attention_mask  = torch.rand((1, 1, seq_len, seq_len), requires_grad=False, device=torch.cuda.current_device()) < 0.5
         # attention scores and attention mask [b, np, sq, sk]
         attention_probs = self.scale_mask_softmax(hidden_states, attention_mask)
         output_tensors["hidden_states"] = attention_probs
 
         if "dec" in self.name:
             output_tensors["encoder_output"] = input_tensors["encoder_output"]       
-
+        # torch.cuda.synchronize()
+        # end_time = time.time()
+        # print(end_time-start_time)
         return output_tensors
 
 class ParallelSoftmaxDropoutOp(RopalaModule):
@@ -915,6 +1492,8 @@ class ParallelSoftmaxDropoutOp(RopalaModule):
             self.output_mats_info["encoder_output"] = {}
 
     def forward(self, input_tensors, input_extra_tensors, output_extra_tensors, profiling=False):
+        # torch.cuda.synchronize()
+        # start_time = time.time() 
         output_tensors = {}       
         hidden_states = input_tensors["hidden_states"]
         with mpu.get_cuda_rng_tracker().fork():    
@@ -924,8 +1503,415 @@ class ParallelSoftmaxDropoutOp(RopalaModule):
 
         if "dec" in self.name:
             output_tensors["encoder_output"] = input_tensors["encoder_output"]    
-
+        # torch.cuda.synchronize()
+        # end_time = time.time()
+        # print(end_time-start_time)
         return output_tensors
+
+
+class ParallelFlashAtten(RopalaModule):
+    def __init__(self, op_index, name=None, prev_name=None):
+        super(ParallelFlashAtten, self).__init__(op_index, name, prev_name)
+        args = get_args()
+
+        ## shape info
+        if self.name == "enc-flash-attention":
+            extra_tensor_name = "value_layer"
+            self.input_tensors_info = {"query_layer": {"shape": [args.seq_length, args.micro_batch_size, args.num_attention_heads, args.kv_channels], "tp_split_dim": 2, "dp_split_dim": 1, "cp_split_dim":0},
+                                        "key_layer": {"shape": [args.seq_length, args.micro_batch_size, args.num_attention_heads, args.kv_channels], "tp_split_dim": 2, "dp_split_dim": 1, "cp_split_dim":0}}
+            self.output_tensors_info = {"hidden_states": {"shape": [args.seq_length, args.micro_batch_size, args.kv_channels * args.num_attention_heads], "tp_split_dim": 2, "dp_split_dim": 1, "cp_split_dim":0}}
+            self.input_extra_tensors_info = {extra_tensor_name: {"shape": [args.seq_length, args.micro_batch_size, args.num_attention_heads, args.kv_channels], "tp_split_dim": 2, "dp_split_dim": 1, "recv_from": -1, "cp_split_dim":0}}   
+        
+
+
+
+        ## resharding info
+        self.required_input_specs = {"query_layer": {"R": 1, "V": 1, "dims": [1, self.dp_size, self.tp_size]},
+                                        "key_layer": {"R": 1, "V": 1, "dims": [1, self.dp_size, self.tp_size]}}   
+        self.output_specs = {"hidden_states": {"R": 1, "V": 1, "dims": [1, self.dp_size, self.tp_size]}} 
+        self.output_mats_info = {"hidden_states": {"from": "hidden_states", "trans":[0, 1, 4, 2, 3]}}  
+        self.required_input_extra_specs = {extra_tensor_name: {"R": 1, "V": 1, "dims": [1, self.dp_size, self.tp_size]}}
+
+
+    def forward(self, input_tensors, input_extra_tensors, output_extra_tensors, profiling=False): 
+        # torch.cuda.synchronize()
+        # start_time = time.time() 
+        output_tensors = {}    
+
+        if profiling:
+            value_layer = input_extra_tensors["value_layer"]
+
+        else:
+            value_layer = input_extra_tensors.pop("value_layer")
+
+
+        query_layer = input_tensors["query_layer"]
+        key_layer = input_tensors["key_layer"]
+
+        # print(query_layer.shape)
+        # print(key_layer.shape)
+        # print(value_layer.shape)
+        # ===================================
+        # Raw attention scores. [b, np, s, s]
+        # ===================================
+        # [b, np, sq, sk]
+        output_size = (query_layer.size(1),
+                       query_layer.size(2),
+                       query_layer.size(0),
+                       key_layer.size(0))
+
+        # [sq, b, np, hn] -> [sq, b * np, hn] [b,h, sq*hn]
+        query_layer = query_layer.view(query_layer.size(1),query_layer.size(0),  -1)
+        
+        # [sk, b, np, hn] -> [sk, b * np, hn] [b,sq,h]
+        key_layer = key_layer.view(key_layer.size(1),key_layer.size(0),  -1)
+
+
+
+
+        # [s ,b, n, c]   change view [b, s ,h] 
+        value_layer = value_layer.view( value_layer.size(1) , value_layer.size(0),  -1)
+        # print(query_layer.shape)
+        # print(key_layer.shape)
+        # print(value_layer.shape)
+        # print(output_size)
+
+        attention_score, softmax_max, softmax_sum, softmax_out, seed, offset, numels =torch_npu.npu_fusion_attention(query_layer, key_layer, value_layer, head_num=output_size[1], input_layout="BSH", scale=0.08838)
+        
+        # [b, s , h]   change view  [s ,b,  n* c] 
+        attention_score = attention_score.view(output_size[2] , output_size[0], -1)
+
+        # print(attention_score.shape)
+
+        output_tensors["hidden_states"] = attention_score
+
+        # torch.cuda.synchronize()
+        # end_time = time.time()
+        # print(end_time-start_time)
+        return output_tensors
+
+
+class RingFlashAtten(RopalaModule):
+    def __init__(self, op_index, name=None, prev_name=None):
+        super(RingFlashAtten, self).__init__(op_index, name, prev_name)
+        args = get_args()
+        self.args = args
+        ## shape info
+        if self.name == "enc-flash-attention":
+            extra_tensor_name = "value_layer"
+            self.input_tensors_info = {"query_layer": {"shape": [args.seq_length, args.micro_batch_size, args.num_attention_heads, args.kv_channels], "tp_split_dim": 2, "dp_split_dim": 1, "cp_split_dim":0},
+                                        "key_layer": {"shape": [args.seq_length, args.micro_batch_size, args.num_attention_heads, args.kv_channels], "tp_split_dim": 2, "dp_split_dim": 1, "cp_split_dim":0}}
+            self.output_tensors_info = {"hidden_states": {"shape": [args.seq_length, args.micro_batch_size, args.kv_channels * args.num_attention_heads], "tp_split_dim": 2, "dp_split_dim": 1, "cp_split_dim":0}}
+            self.input_extra_tensors_info = {extra_tensor_name: {"shape": [args.seq_length, args.micro_batch_size, args.num_attention_heads, args.kv_channels], "tp_split_dim": 2, "dp_split_dim": 1, "recv_from": -1, "cp_split_dim":0}}   
+        
+
+        ## resharding info
+        self.required_input_specs = {"query_layer": {"R": 1, "V": 1, "dims": [1, self.dp_size, self.tp_size]},
+                                        "key_layer": {"R": 1, "V": 1, "dims": [1, self.dp_size, self.tp_size]}}   
+        self.output_specs = {"hidden_states": {"R": 1, "V": 1, "dims": [1, self.dp_size, self.tp_size]}} 
+        self.output_mats_info = {"hidden_states": {"from": "hidden_states", "trans":[0, 1, 4, 2, 3]}}  
+        self.required_input_extra_specs = {extra_tensor_name: {"R": 1, "V": 1, "dims": [1, self.dp_size, self.tp_size]}}
+
+
+    def forward(self, input_tensors, input_extra_tensors, output_extra_tensors, profiling=False): 
+        # torch.cuda.synchronize()
+        # start_time = time.time() 
+        output_tensors = {}    
+
+        if profiling:
+            value_layer = input_extra_tensors["value_layer"]
+
+        else:
+            value_layer = input_extra_tensors.pop("value_layer")
+
+
+        query_layer = input_tensors["query_layer"]
+        key_layer = input_tensors["key_layer"]
+        cache_len = input_extra_tensors.get("enc_cache_len", None)
+        q_cu_seq_lens = input_extra_tensors.get("enc_cu_seq_lens", None)
+        k_cu_seq_lens = input_extra_tensors.get("enc_k_cu_seq_lens", None)
+        max_seqlen_q = input_extra_tensors.get("max_seqlen_q", None)
+        max_seqlen_k = input_extra_tensors.get("max_seqlen_k", None)
+        query_layer = input_tensors["query_layer"]
+        key_layer = input_tensors["key_layer"]
+        # print(query_layer.shape)
+        # print(key_layer.shape)
+        # print(value_layer.shape)
+        # ===================================
+        # Raw attention scores. [b, np, s, s]
+        # ===================================
+        # [b, np, sq, sk]
+        output_size = (query_layer.size(1),
+                       query_layer.size(2),
+                       query_layer.size(0),
+                       key_layer.size(0))
+
+
+        scale = 1.0 / math.sqrt(query_layer.size(2))
+
+        cp_size = mpu.get_context_parallel_world_size()
+
+
+        if(cp_size > 1):
+            cp_group = mpu.get_context_parallel_group()
+            # query_layer 维度为 s,b,n,d ,其中b=1，把他去除
+            query_layer = query_layer.view(query_layer.size(0), query_layer.size(2), -1)
+            kv_layer = torch.cat([key_layer, value_layer], dim=1)
+            # print("query_layer:", query_layer.shape)
+            # print("kv_layer:", kv_layer.shape)
+            if(self.args.zigzag_ring_attn):
+                out_ = zigzag_ring_flash_attn_varlen_kvpacked_func(query_layer, kv_layer, cu_seqlens=q_cu_seq_lens, max_seqlen=max_seqlen_q, causal=True,group=cp_group)
+            else: 
+                out_ = ring_flash_attn_varlen_kvpacked_func(query_layer, kv_layer, cu_seqlens=q_cu_seq_lens, max_seqlen=max_seqlen_q, causal=True,group=cp_group)
+        else:
+            out_ = flash_attn_func(query_layer, key_layer, value_layer,causal = True)
+        
+        out_= out_.view(output_size[2] , output_size[0], -1)
+        output_tensors["hidden_states"] = out_
+        return output_tensors
+
+class FlashSelfAttention(torch.nn.Module):
+    """Implement the scaled dot product attention with softmax.
+    Arguments
+    ---------
+        softmax_scale: The temperature to use for the softmax attention.
+                      (default: 1/sqrt(d_keys) where d_keys is computed at
+                      runtime)
+        attention_dropout: The dropout rate to apply to the attention
+                           (default: 0.0)
+    """
+    def __init__(self, causal=False, softmax_scale=None, attention_dropout=0.0,
+                 device=None, dtype=None):
+        super().__init__()
+        self.causal = causal
+        self.softmax_scale = softmax_scale
+        self.dropout_p = attention_dropout
+
+    def forward(self, q, k, v, attention_mask, head_num):
+        """Implements the multihead softmax attention.
+        Arguments
+        ---------
+            q, k, v: The tensor containing the query, key, and value. (S, B, H, D)
+        """
+
+        output = torch_npu.npu_fusion_attention( \
+            q, k, v, head_num, 'SBH', \
+            pse=None, \
+            padding_mask=None, \
+            atten_mask=attention_mask, \
+            scale=self.softmax_scale, \
+            pre_tockens=q.shape[0], \
+            next_tockens=0, \
+            keep_prob=1., \
+            inner_precise=0
+        )[0]
+
+        return output
+
+
+
+class UlyssesFlashAtten(RopalaModule):
+    def __init__(self, op_index, name=None, prev_name=None):
+        super(UlyssesFlashAtten, self).__init__(op_index, name, prev_name)
+        args = get_args()
+        self.args = args
+        self.store_for_sample_idx = args.store_for_sample_idx
+        self.shared_for_sample_idx = args.shared_for_sample_idx
+        device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+        self.memory_manager = MemoryManager(op_index,self.store_for_sample_idx,self.shared_for_sample_idx,device,args)
+        self.forward_count = 0
+        ## shape info
+        if self.name == "enc-flash-attention":
+            extra_tensor_name = "value_layer"
+            self.input_tensors_info = {"query_layer": {"shape": [args.seq_length, args.micro_batch_size, args.num_attention_heads, args.kv_channels], "tp_split_dim": 2, "dp_split_dim": 1, "cp_split_dim":0},
+                                        "key_layer": {"shape": [args.seq_length, args.micro_batch_size, args.num_attention_heads, args.kv_channels], "tp_split_dim": 2, "dp_split_dim": 1, "cp_split_dim":0}}
+            self.output_tensors_info = {"hidden_states": {"shape": [args.seq_length, args.micro_batch_size, args.kv_channels * args.num_attention_heads], "tp_split_dim": 2, "dp_split_dim": 1, "cp_split_dim":0}}
+            self.input_extra_tensors_info = {extra_tensor_name: {"shape": [args.seq_length, args.micro_batch_size, args.num_attention_heads, args.kv_channels], "tp_split_dim": 2, "dp_split_dim": 1, "recv_from": -1, "cp_split_dim":0}}   
+        
+
+        ## resharding info
+        self.required_input_specs = {"query_layer": {"R": 1, "V": 1, "dims": [1, self.dp_size, self.tp_size]},
+                                        "key_layer": {"R": 1, "V": 1, "dims": [1, self.dp_size, self.tp_size]}}   
+        self.output_specs = {"hidden_states": {"R": 1, "V": 1, "dims": [1, self.dp_size, self.tp_size]}} 
+        self.output_mats_info = {"hidden_states": {"from": "hidden_states", "trans":[0, 1, 4, 2, 3]}}  
+        self.required_input_extra_specs = {extra_tensor_name: {"R": 1, "V": 1, "dims": [1, self.dp_size, self.tp_size]}}
+
+
+    def forward(self, input_tensors, input_extra_tensors, output_extra_tensors, profiling=False): 
+        # torch.cuda.synchronize()
+        # start_time = time.time() 
+        output_tensors = {}    
+
+        if profiling:
+            value_layer = input_extra_tensors["value_layer"]
+
+        else:
+            value_layer = input_extra_tensors.pop("value_layer")
+
+        cache_len = input_extra_tensors.get("enc_cache_len", None)
+        q_cu_seq_lens = input_extra_tensors.get("enc_cu_seq_lens", None)
+        k_cu_seq_lens = input_extra_tensors.get("enc_k_cu_seq_lens", None)
+        max_seqlen_q = input_extra_tensors.get("max_seqlen_q", None)
+        max_seqlen_k = input_extra_tensors.get("max_seqlen_k", None)
+        query_layer = input_tensors["query_layer"]
+        key_layer = input_tensors["key_layer"]
+
+        # print(query_layer.shape)
+        # print(key_layer.shape)
+        # print(value_layer.shape)
+        # ===================================
+        # Raw attention scores. [b, np, s, s]
+        # ===================================
+        # [b, np, sq, sk]
+
+        output_size = (query_layer.size(1),
+                    query_layer.size(2),
+                    query_layer.size(0),
+                    key_layer.size(0))
+
+        scale = 1.0 / math.sqrt(query_layer.size(2))
+
+        seq_len , bs, num_head = query_layer.size(0) , query_layer.size(1) ,query_layer.size(2)
+
+        # [sq, b, np, hn] -> [sq, b * np, hn] [b, sq, hn, np]
+        query_layer = query_layer.view(seq_len, bs, num_head, -1)
+        key_layer = key_layer.view(seq_len, bs, num_head, -1)
+        value_layer = value_layer.view(seq_len, bs, num_head, -1)
+
+        
+
+        cp_size = mpu.get_context_parallel_world_size()
+        if(cp_size>1):
+            raise NotImplementedError("UlyssesContextAttention only support packing=True now")
+
+        else:
+            # out_, softmax_max, softmax_sum, softmax_out, seed, offset, numels =torch_npu.npu_fusion_attention(query_layer, key_layer, value_layer, head_num=output_size[1], input_layout="BSH", scale=0.08838)
+            #换成 cuda pytorch flash attention
+            # bsnh
+            out_ = flash_attn_func(query_layer, key_layer, value_layer,causal = True)
+
+
+
+        # attention_score, softmax_max, softmax_sum, softmax_out, seed, offset, numels =torch_npu.npu_fusion_attention(query_layer, key_layer, value_layer, head_num=output_size[1], input_layout="BSH", scale=0.08838)
+        
+        # bsnh -> s b nc
+        out_= out_.view(output_size[2] , output_size[0], -1)
+
+        # print(attention_score.shape)
+
+        output_tensors["hidden_states"] = out_
+
+        # torch.cuda.synchronize()
+        # end_time = time.time()
+        # print(end_time-start_time)
+        self.forward_count += 1
+        return output_tensors
+
+class UlyssesFlashAtten_kvpack(RopalaModule):
+    def __init__(self, op_index, name=None, prev_name=None):
+        super(UlyssesFlashAtten_kvpack, self).__init__(op_index, name, prev_name)
+        args = get_args()
+        self.layer_idx = op_index// args.num_ops_each_layer
+        self.args = args
+        self.store_for_sample_idx = args.store_for_sample_idx
+        self.shared_for_sample_idx = args.shared_for_sample_idx
+        self.memory_manager = MemoryManager(self.layer_idx,self.tp_size,self.store_for_sample_idx,self.shared_for_sample_idx,args)
+        self.forward_count = 0
+        ## shape info
+        if self.name == "enc-flash-attention":
+            extra_tensor_name = "value_layer"
+            self.input_tensors_info = {"query_layer": {"shape": [args.seq_length, args.micro_batch_size, args.num_attention_heads, args.kv_channels], "tp_split_dim": 2, "dp_split_dim": 1, "cp_split_dim":0},
+                                        "key_layer": {"shape": [args.seq_length, args.micro_batch_size, args.num_attention_heads, args.kv_channels], "tp_split_dim": 2, "dp_split_dim": 1, "cp_split_dim":0}}
+            self.output_tensors_info = {"hidden_states": {"shape": [args.seq_length, args.micro_batch_size, args.kv_channels * args.num_attention_heads], "tp_split_dim": 2, "dp_split_dim": 1, "cp_split_dim":0}}
+            self.input_extra_tensors_info = {extra_tensor_name: {"shape": [args.seq_length, args.micro_batch_size, args.num_attention_heads, args.kv_channels], "tp_split_dim": 2, "dp_split_dim": 1, "recv_from": -1, "cp_split_dim":0}}   
+        
+
+        ## resharding info
+        self.required_input_specs = {"query_layer": {"R": 1, "V": 1, "dims": [1, self.dp_size, self.tp_size]},
+                                        "key_layer": {"R": 1, "V": 1, "dims": [1, self.dp_size, self.tp_size]}}   
+        self.output_specs = {"hidden_states": {"R": 1, "V": 1, "dims": [1, self.dp_size, self.tp_size]}} 
+        self.output_mats_info = {"hidden_states": {"from": "hidden_states", "trans":[0, 1, 4, 2, 3]}}  
+        self.required_input_extra_specs = {extra_tensor_name: {"R": 1, "V": 1, "dims": [1, self.dp_size, self.tp_size]}}
+
+
+    def forward(self, input_tensors, input_extra_tensors, output_extra_tensors, profiling=False): 
+        # torch.cuda.synchronize()
+        # start_time = time.time() 
+        output_tensors = {}    
+
+        if profiling:
+            value_layer = input_extra_tensors["value_layer"]
+
+        else:
+            value_layer = input_extra_tensors.pop("value_layer")
+
+        cache_len = input_extra_tensors.get("enc_cache_len", None)
+        q_cu_seq_lens = input_extra_tensors.get("enc_cu_seq_lens", None)
+        k_cu_seq_lens = input_extra_tensors.get("enc_k_cu_seq_lens", None)
+        # extra_tensors["enc_next_cu_seq_lens"] = next_cu_seq_lens
+        # extra_tensors["enc_next_k_cu_seq_lens"] = next_k_cu_seq_lens
+        # extra_tensors["next_max_seqlen_q"] = next_max_seqlen_q
+        # extra_tensors["next_max_seqlen_k"] = next_max_seqlen_k
+        next_cu_seq_lens = input_extra_tensors.get("enc_next_cu_seq_lens", None)
+        next_k_cu_seq_lens = input_extra_tensors.get("enc_next_k_cu_seq_lens", None)
+        next_max_seqlen_q = input_extra_tensors.get("next_max_seqlen_q", None)
+        next_max_seqlen_k = input_extra_tensors.get("next_max_seqlen_k", None)
+        current_data_idx = input_extra_tensors.get("current_data_idx", None)
+            # print("k_cu_seq_lens", k_cu_seq_lens)
+        max_seqlen_q = input_extra_tensors.get("max_seqlen_q", None)
+        max_seqlen_k = input_extra_tensors.get("max_seqlen_k", None)
+        query_layer = input_tensors["query_layer"]
+        key_layer = input_tensors["key_layer"]
+        system_warm = input_extra_tensors.get("system_warm", False)
+
+        packed_seq_len = query_layer.size(0)
+        num_head = query_layer.size(2)
+        scale = 1.0 / math.sqrt(query_layer.size(2))
+
+        # [sq, b, np, hn] -> [sq, b * np, hn] [b, sq, hn, np]
+
+        cp_size = mpu.get_context_parallel_world_size()
+        if(cp_size>1):
+            cp_group = mpu.get_context_parallel_group()
+            ulysses_attention = UlyssesContextAttention_kvpack(cp_group)
+            out_ = ulysses_attention(query_layer, key_layer, value_layer, cu_seqlens_q=q_cu_seq_lens, cu_seqlens_k=k_cu_seq_lens, max_seqlen_q=max_seqlen_q, max_seqlen_k=max_seqlen_k, causal=True, window_size=(-1, -1),
+            alibi_slopes=None,
+            deterministic=False,
+            return_attn_probs=False)
+        else:
+            key_vaule_pack = torch.cat([key_layer, value_layer], dim=1)
+            query_layer = query_layer.view(packed_seq_len, num_head, -1)
+            # print("query_layer:", query_layer.shape)
+            # print("key_vaule_pack:", key_vaule_pack.shape)
+            if(self.args.share_activation and system_warm!=True):
+                # key_vaule_pack= self.memory_manager.retrieve_activation(key_vaule_pack, self.forward_count,q_cu_seq_lens,k_cu_seq_lens)
+                key_vaule_pack = self.memory_manager.get_from_prefetch(key_vaule_pack, batch_idx=current_data_idx, q_cu_seq_lens=q_cu_seq_lens, k_cu_seq_lens=k_cu_seq_lens)
+            out_ = flash_attn_varlen_kvpacked_func(query_layer, key_vaule_pack, cu_seqlens_q =q_cu_seq_lens, cu_seqlens_k=k_cu_seq_lens, max_seqlen_q=max_seqlen_q, max_seqlen_k=max_seqlen_k, causal=True, window_size=(-1, -1),
+    alibi_slopes=None,
+    deterministic=False,
+    return_attn_probs=False)
+            if(self.args.share_activation and system_warm!=True):
+                self.memory_manager.store_activation(key_vaule_pack,current_data_idx,k_cu_seq_lens=k_cu_seq_lens)
+                self.memory_manager.retrieve_activation_prefetch(batch_idx=current_data_idx+1,q_cu_seq_lens=next_cu_seq_lens,k_cu_seq_lens=next_k_cu_seq_lens,device=query_layer.device, dtype=query_layer.dtype)
+                self.memory_manager.clear_activation(current_data_idx)
+                self.memory_manager.async_gc()
+        
+
+
+        # [s,h,d] -> [s,b,n*c]
+        out_ = out_.view(packed_seq_len, 1, -1)
+
+        # print(attention_score.shape)
+
+        output_tensors["hidden_states"] = out_
+
+        # torch.cuda.synchronize()
+        # end_time = time.time()
+        # print(end_time-start_time)
+        if(system_warm!=True):
+            self.forward_count += 1
+        return output_tensors
+
 
 class ParallelContextOp(RopalaModule):
     def __init__(self, op_index, name=None, prev_name=None):
@@ -963,6 +1949,8 @@ class ParallelContextOp(RopalaModule):
             self.output_mats_info["encoder_output"] = {}
 
     def forward(self, input_tensors, input_extra_tensors, output_extra_tensors, profiling=False): 
+        # torch.cuda.synchronize()
+        # start_time = time.time() 
         output_tensors = {}    
 
         if profiling:
@@ -1011,7 +1999,9 @@ class ParallelContextOp(RopalaModule):
 
         if "dec" in self.name:
             output_tensors["encoder_output"] = input_tensors["encoder_output"]    
-
+        # torch.cuda.synchronize()
+        # end_time = time.time()
+        # print(end_time-start_time)
         return output_tensors
 
 """
@@ -1064,9 +2054,9 @@ class ParallelGEMM(RopalaModule):
 
         if self.algo == "row":
             ## shape information
-            self.input_tensors_info = {"hidden_states": {"shape": [seq_len, args.micro_batch_size, dim1_size], "tp_split_dim": 2, "dp_split_dim": 1}}
-            self.output_tensors_info = {"output_tensor": {"shape": [seq_len, args.micro_batch_size, dim2_size], "tp_split_dim": -1, "dp_split_dim": 1}}
-            self.output_extra_tensors_info = {"output_bias": {"shape": [dim2_size], "tp_split_dim": -1, "dp_split_dim": -1, "send_to": 1}}  
+            self.input_tensors_info = {"hidden_states": {"shape": [seq_len, args.micro_batch_size, dim1_size], "tp_split_dim": 2, "dp_split_dim": 1, "cp_split_dim":0}}
+            self.output_tensors_info = {"output_tensor": {"shape": [seq_len, args.micro_batch_size, dim2_size], "tp_split_dim": -1, "dp_split_dim": 1, "cp_split_dim":0}}
+            self.output_extra_tensors_info = {"output_bias": {"shape": [dim2_size], "tp_split_dim": -1, "dp_split_dim": -1, "send_to": 1, "cp_split_dim":0}}  
             ## resharding information
             self.required_input_specs = {"hidden_states": {"R": 1, "V": 1, "dims": [1, self.dp_size, self.tp_size]}} 
             self.output_specs = {"output_tensor": {"R": self.tp_size, "V": 1, "dims": [1, self.dp_size, 1]}}        
@@ -1075,9 +2065,9 @@ class ParallelGEMM(RopalaModule):
             self.output_extra_mats_info = {"output_bias": {"from": "hidden_states", "trans":[0, 1, 2, 3, 4]}}
         elif self.algo == "column":
             ## shape information
-            self.input_tensors_info = {"hidden_states": {"shape": [seq_len, args.micro_batch_size, dim1_size], "tp_split_dim": -1, "dp_split_dim": 1}}
-            self.output_tensors_info = {"output_tensor": {"shape": [seq_len, args.micro_batch_size, dim2_size], "tp_split_dim": 2, "dp_split_dim": 1}}
-            self.output_extra_tensors_info = {"output_bias": {"shape": [dim2_size], "tp_split_dim": 0, "dp_split_dim": -1, "send_to": 1}}  
+            self.input_tensors_info = {"hidden_states": {"shape": [seq_len, args.micro_batch_size, dim1_size], "tp_split_dim": -1, "dp_split_dim": 1, "cp_split_dim":0}}
+            self.output_tensors_info = {"output_tensor": {"shape": [seq_len, args.micro_batch_size, dim2_size], "tp_split_dim": 2, "dp_split_dim": 1, "cp_split_dim":0}}
+            self.output_extra_tensors_info = {"output_bias": {"shape": [dim2_size], "tp_split_dim": 0, "dp_split_dim": -1, "send_to": 1, "cp_split_dim": -1}}  #TODO
             ## resharding information            
             self.required_input_specs = {"hidden_states": {"R": self.tp_size, "V": 1, "dims": [1, self.dp_size, 1]} }      
             self.output_specs = {"output_tensor": {"R": 1, "V": 1, "dims": [1, self.dp_size, self.tp_size]}}     
@@ -1085,8 +2075,8 @@ class ParallelGEMM(RopalaModule):
             self.output_extra_specs = {"output_bias": {"R": self.dp_size, "V": 1, "dims": [self.tp_size, 1, 1]}} 
             self.output_extra_mats_info = {"output_bias": {"from": "hidden_states", "trans":[3, 1, 0, 2, 4]}}
         if "dec" in self.name:
-            self.input_tensors_info["encoder_output"] = {"shape": [args.seq_length, args.micro_batch_size, args.hidden_size], "tp_split_dim": -1, "dp_split_dim": 1}
-            self.output_tensors_info["encoder_output"] = {"shape": [args.seq_length, args.micro_batch_size, args.hidden_size], "tp_split_dim": -1, "dp_split_dim": 1}
+            self.input_tensors_info["encoder_output"] = {"shape": [args.seq_length, args.micro_batch_size, args.hidden_size], "tp_split_dim": -1, "dp_split_dim": 1, "cp_split_dim":0}
+            self.output_tensors_info["encoder_output"] = {"shape": [args.seq_length, args.micro_batch_size, args.hidden_size], "tp_split_dim": -1, "dp_split_dim": 1, "cp_split_dim":0}
             self.required_input_specs["encoder_output"] = {}
             self.output_specs["encoder_output"] = {}
             self.output_mats_info["encoder_output"] = {}
@@ -1094,6 +2084,8 @@ class ParallelGEMM(RopalaModule):
         self.weight_size = dim1_size * dim2_size / self.tp_size
 
     def forward(self, input_tensors, input_extra_tensors, output_extra_tensors, profiling=False):
+        # torch.cuda.synchronize()
+        # start_time = time.time() 
         output_tensors = {}             
         hidden_states = input_tensors["hidden_states"]
 
@@ -1120,7 +2112,9 @@ class ParallelGEMM(RopalaModule):
 
         if "dec" in self.name:
             output_tensors["encoder_output"] = input_tensors["encoder_output"]    
-
+        # torch.cuda.synchronize()
+        # end_time = time.time()
+        # print(end_time-start_time)
         return output_tensors
 
 class ParallelDropoutOp(RopalaModule):
@@ -1156,11 +2150,11 @@ class ParallelDropoutOp(RopalaModule):
             raise RuntimeError("check the op config.")
         
         ## shape info
-        self.input_tensors_info = {"output_tensor": {"shape": [seq_len, args.micro_batch_size, args.hidden_size], "tp_split_dim": -1, "dp_split_dim": 1}}
-        self.output_tensors_info = {"hidden_states": {"shape": [seq_len, args.micro_batch_size, args.hidden_size], "tp_split_dim": -1, "dp_split_dim": 1}}
+        self.input_tensors_info = {"output_tensor": {"shape": [seq_len, args.micro_batch_size, args.hidden_size], "tp_split_dim": -1, "dp_split_dim": 1 , "cp_split_dim": 0 }}
+        self.output_tensors_info = {"hidden_states": {"shape": [seq_len, args.micro_batch_size, args.hidden_size], "tp_split_dim": -1, "dp_split_dim": 1, "cp_split_dim": 0}}
         if input_extra_name is not None:
-            self.input_extra_tensors_info = {input_extra_name[0]: {"shape": [seq_len, args.micro_batch_size, args.hidden_size], "tp_split_dim": -1, "dp_split_dim": 1, "recv_from": recv_from},
-                                             input_extra_name[1]: {"shape": [args.hidden_size], "tp_split_dim": -1, "dp_split_dim": -1, "recv_from": -1}}  
+            self.input_extra_tensors_info = {input_extra_name[0]: {"shape": [seq_len, args.micro_batch_size, args.hidden_size], "tp_split_dim": -1, "dp_split_dim": 1, "recv_from": recv_from, "cp_split_dim":0},
+                                             input_extra_name[1]: {"shape": [args.hidden_size], "tp_split_dim": -1, "dp_split_dim": -1, "recv_from": -1, "cp_split_dim": -1}}  
 
         ## resharding info
         self.required_input_specs = {"output_tensor": {"R": self.tp_size, "V": 1, "dims": [1, self.dp_size, 1]}} 
@@ -1177,6 +2171,8 @@ class ParallelDropoutOp(RopalaModule):
             self.output_mats_info["encoder_output"] = {}
 
     def forward(self, input_tensors, input_extra_tensors, output_extra_tensors, profiling=False):   
+        # torch.cuda.synchronize()
+        # start_time = time.time() 
         output_tensors = {}
 
         if self.bias_dropout_fusion:
@@ -1223,14 +2219,124 @@ class ParallelDropoutOp(RopalaModule):
         output_tensors["hidden_states"] = layernorm_input
         if "dec" in self.name:
             output_tensors["encoder_output"] = input_tensors["encoder_output"]    
+        # torch.cuda.synchronize()
+        # end_time = time.time()
+        # print(end_time-start_time)
+        return output_tensors
 
+
+class ParallelDropoutOp_v1(RopalaModule):
+    def __init__(self, op_index, name=None, prev_name=None):
+        super(ParallelDropoutOp_v1, self).__init__(op_index, name, prev_name)
+        args = get_args()
+        self.bias_dropout_fusion = args.bias_dropout_fusion
+        self.hidden_dropout = args.hidden_dropout
+
+        if self.name == "enc-post-attention-dropout-v1":
+            input_extra_name = ["hidden_states_1", "output_bias"]
+            recv_from = -3
+        elif self.name == "enc-post-MLP-dropout-v1":
+            input_extra_name = ["hidden_states_2", "output_bias"]
+            recv_from = -4
+        elif self.name == "dec-post-attention-dropout-1":
+            input_extra_name = ["hidden_states_1", "output_bias"]
+            recv_from = -7
+        elif self.name == "dec-post-attention-dropout-2":
+            input_extra_name = ["hidden_states_2", "output_bias"]
+            recv_from = -7     
+        elif self.name == "dec-post-MLP-dropout":
+            input_extra_name = ["hidden_states_3", "output_bias"]
+            recv_from = -4
+        else:
+            input_extra_name = None
+
+        if "enc" in self.name:
+            seq_len = args.seq_length
+        elif "dec" in self.name:
+            seq_len = args.decoder_seq_length
+        else:
+            raise RuntimeError("check the op config.")
+        
+        ## shape info
+        self.input_tensors_info = {"output_tensor": {"shape": [seq_len, args.micro_batch_size, args.hidden_size], "tp_split_dim": -1, "dp_split_dim": 1, "cp_split_dim":1, "cp_split_dim":0 }}
+        self.output_tensors_info = {"hidden_states": {"shape": [seq_len, args.micro_batch_size, args.hidden_size], "tp_split_dim": -1, "dp_split_dim": 1, "cp_split_dim":1, "cp_split_dim":0 }}
+        if input_extra_name is not None:
+            self.input_extra_tensors_info = {input_extra_name[0]: {"shape": [seq_len, args.micro_batch_size, args.hidden_size], "tp_split_dim": -1, "dp_split_dim": 1, "recv_from": recv_from, "cp_split_dim":0},
+                                             input_extra_name[1]: {"shape": [args.hidden_size], "tp_split_dim": -1, "dp_split_dim": -1, "recv_from": -1, "cp_split_dim":-1}}  
+
+        ## resharding info
+        self.required_input_specs = {"output_tensor": {"R": self.tp_size, "V": 1, "dims": [1, self.dp_size, 1]}} 
+        self.output_specs = {"hidden_states": {"R": self.tp_size, "V": 1, "dims": [1, self.dp_size, 1]}} 
+        self.output_mats_info = {"hidden_states": {"from": "output_tensor", "trans":[0, 1, 2, 3, 4]}}   
+        if input_extra_name is not None:
+            self.required_input_extra_specs = {input_extra_name[0]: {"R": self.tp_size, "V": 1, "dims": [1, self.dp_size, 1]},
+                                               input_extra_name[1]: {"R": self.tp_size * self.dp_size, "V": 1, "dims": [1, 1, 1]}} 
+        if "dec" in self.name:
+            self.input_tensors_info["encoder_output"] = {"shape": [args.seq_length, args.micro_batch_size, args.hidden_size], "tp_split_dim": -1, "dp_split_dim": 1}
+            self.output_tensors_info["encoder_output"] = {"shape": [args.seq_length, args.micro_batch_size, args.hidden_size], "tp_split_dim": -1, "dp_split_dim": 1}
+            self.required_input_specs["encoder_output"] = {}
+            self.output_specs["encoder_output"] = {}
+            self.output_mats_info["encoder_output"] = {}
+
+    def forward(self, input_tensors, input_extra_tensors, output_extra_tensors, profiling=False):   
+        # torch.cuda.synchronize()
+        # start_time = time.time() 
+        output_tensors = {}
+
+        if self.bias_dropout_fusion:
+            if self.training:
+                bias_dropout_add_func = bias_dropout_add_fused_train
+            else:
+                bias_dropout_add_func = bias_dropout_add_fused_inference
+        else:
+            bias_dropout_add_func = get_bias_dropout_add(self.training)
+
+        if "enc-post-attention-dropout-v1" in self.name or self.name ==  "dec-post-attention-dropout-1":
+            with torch.enable_grad():       
+                layernorm_input = bias_dropout_add_func(
+                    input_tensors["output_tensor"],
+                    input_extra_tensors["output_bias"].expand_as(input_extra_tensors["hidden_states_1"]),
+                    input_extra_tensors["hidden_states_1"],
+                    self.hidden_dropout) 
+            if not profiling:
+                input_extra_tensors.pop("output_bias")
+                input_extra_tensors.pop("hidden_states_1")
+
+        elif self.name == "enc-post-MLP-dropout-v1" or self.name == "dec-post-attention-dropout-2":
+            with torch.enable_grad():       
+                layernorm_input = bias_dropout_add_func(
+                    input_tensors["output_tensor"],
+                    input_extra_tensors["output_bias"].expand_as(input_extra_tensors["hidden_states_2"]),
+                    input_extra_tensors["hidden_states_2"],
+                    self.hidden_dropout)   
+            if not profiling:
+                input_extra_tensors.pop("output_bias")
+                input_extra_tensors.pop("hidden_states_2")
+
+        elif self.name == "dec-post-MLP-dropout" :
+            with torch.enable_grad():       
+                layernorm_input = bias_dropout_add_func(
+                    input_tensors["output_tensor"],
+                    input_extra_tensors["output_bias"].expand_as(input_extra_tensors["hidden_states_3"]),
+                    input_extra_tensors["hidden_states_3"],
+                    self.hidden_dropout)                
+            if not profiling:
+                input_extra_tensors.pop("output_bias")
+                input_extra_tensors.pop("hidden_states_3")
+
+        output_tensors["hidden_states"] = layernorm_input
+        if "dec" in self.name:
+            output_tensors["encoder_output"] = input_tensors["encoder_output"]    
+        # torch.cuda.synchronize()
+        # end_time = time.time()
+        # print(end_time-start_time)
         return output_tensors
 
 class ParallelMlpGeLUOp(RopalaModule):
     def __init__(self, op_index, name=None, prev_name=None):
         super(ParallelMlpGeLUOp, self).__init__(op_index, name, prev_name)
         args = get_args()
-        self.bias_gelu_fusion = args.bias_gelu_fusion
+        self.bias_gelu_fusion = args.bias_gelu_fusion=False
         self.activation_func = F.gelu
 
         self.resharding = True
@@ -1244,22 +2350,25 @@ class ParallelMlpGeLUOp(RopalaModule):
             raise RuntimeError("check the op config.")
 
         ## shape info
-        self.input_tensors_info = {"output_tensor": {"shape": [seq_len, args.micro_batch_size, args.ffn_hidden_size], "tp_split_dim": 2, "dp_split_dim": 1}}
-        self.output_tensors_info = {"hidden_states": {"shape": [seq_len, args.micro_batch_size, args.ffn_hidden_size], "tp_split_dim": 2, "dp_split_dim": 1}}
-        self.input_extra_tensors_info = {"output_bias": {"shape": [args.ffn_hidden_size], "tp_split_dim": 0, "dp_split_dim": -1, "recv_from": -1}}  
+        self.input_tensors_info = {"output_tensor": {"shape": [seq_len, args.micro_batch_size, args.ffn_hidden_size], "tp_split_dim": 2, "dp_split_dim": 1, "cp_split_dim":0}}
+        self.output_tensors_info = {"hidden_states": {"shape": [seq_len, args.micro_batch_size, args.ffn_hidden_size], "tp_split_dim": 2, "dp_split_dim": 1, "cp_split_dim":0}}
+        self.input_extra_tensors_info = {"output_bias": {"shape": [args.ffn_hidden_size], "tp_split_dim": 0, "dp_split_dim": -1, "recv_from": -1 , "cp_split_dim":-1}}  
         ## resharding info                     
         self.required_input_specs = {"output_tensor": {"R": 1, "V": 1, "dims": [1, self.dp_size, self.tp_size]}}      
         self.output_specs = {"hidden_states": {"R": 1, "V": 1, "dims": [1, self.dp_size, self.tp_size]}}     
         self.output_mats_info = {"hidden_states": {"from": "output_tensor", "trans":[0, 1, 2, 3, 4]}}    
         self.required_input_extra_specs = {"output_bias": {"R": self.dp_size, "V": 1, "dims": [self.tp_size, 1, 1]}} 
         if "dec" in self.name:
-            self.input_tensors_info["encoder_output"] = {"shape": [args.seq_length, args.micro_batch_size, args.hidden_size], "tp_split_dim": -1, "dp_split_dim": 1}
-            self.output_tensors_info["encoder_output"] = {"shape": [args.seq_length, args.micro_batch_size, args.hidden_size], "tp_split_dim": -1, "dp_split_dim": 1}
+            self.input_tensors_info["encoder_output"] = {"shape": [args.seq_length, args.micro_batch_size, args.hidden_size], "tp_split_dim": -1, "dp_split_dim": 1, "cp_split_dim":0}
+            self.output_tensors_info["encoder_output"] = {"shape": [args.seq_length, args.micro_batch_size, args.hidden_size], "tp_split_dim": -1, "dp_split_dim": 1, "cp_split_dim":0}
             self.required_input_specs["encoder_output"] = {}
             self.output_specs["encoder_output"] = {}
             self.output_mats_info["encoder_output"] = {}
 
-    def forward(self, input_tensors, input_extra_tensors, output_extra_tensors, profiling=False):           
+    def forward(self, input_tensors, input_extra_tensors, output_extra_tensors, profiling=False):   
+
+        # torch.cuda.synchronize()
+        # start_time = time.time()    
         output_tensors = {}
         intermediate_parallel = input_tensors["output_tensor"]
 
@@ -1277,7 +2386,9 @@ class ParallelMlpGeLUOp(RopalaModule):
 
         if "dec" in self.name:
             output_tensors["encoder_output"] = input_tensors["encoder_output"]   
-
+        # torch.cuda.synchronize()
+        # end_time = time.time()
+        # print(end_time-start_time)
         return output_tensors
 
 class GPTPostProcess(RopalaModule):
@@ -1315,8 +2426,8 @@ class GPTPostProcess(RopalaModule):
         self.word_embeddings.weight.shared = True
 
         ## shape info
-        self.input_tensors_info = {"hidden_states": {"shape": [args.micro_batch_size, args.seq_length, args.hidden_size], "tp_split_dim": -1, "dp_split_dim": 0}}            
-        self.output_tensors_info = {"output_tensor": {"shape": [1], "tp_split_dim": -1, "dp_split_dim": -1}}
+        self.input_tensors_info = {"hidden_states": {"shape": [args.micro_batch_size, args.seq_length, args.hidden_size], "tp_split_dim": -1, "dp_split_dim": 0 ,"cp_split_dim": 1}}            
+        self.output_tensors_info = {"output_tensor": {"shape": [1], "tp_split_dim": -1, "dp_split_dim": -1 ,"cp_split_dim": -1}}
         self.shared_weights_info ={"word_embeddings": {"root": False, "sharing_with_ops": [0], "shape": [args.padded_vocab_size, args.hidden_size], "tp_split_dim": 0, "dp_split_dim": -1}}
         ## resharding info
         self.required_input_specs = {"hidden_states": {"R": self.tp_size, "V": 1, "dims": [self.dp_size, 1, 1]} }   
@@ -1325,6 +2436,8 @@ class GPTPostProcess(RopalaModule):
         self.weight_size = args.padded_vocab_size * args.hidden_size / self.tp_size
 
     def forward(self, input_tensors, input_extra_tensors, output_extra_tensors, profiling=False):
+        # torch.cuda.synchronize()
+        # start_time = time.time() 
         lm_output = input_tensors["hidden_states"]
 
         output_tensors = {}
@@ -1332,7 +2445,7 @@ class GPTPostProcess(RopalaModule):
         logit_weights = self.word_embeddings.weight
         # labels = input_extra_tensors["labels"]
         args = get_args()
-        labels = torch.rand((args.micro_batch_size//self.dp_size, args.seq_length), requires_grad=False, device=torch.cuda.current_device()).long() * args.padded_vocab_size
+        labels = torch.rand((lm_output.shape[0],lm_output.shape[1] ), requires_grad=False, device=torch.cuda.current_device()).long() * args.padded_vocab_size
 
         if self.resharding:
             mpu.set_resharding_group(self.tp_group_ranks)
@@ -1352,7 +2465,9 @@ class GPTPostProcess(RopalaModule):
             else:
                 loss = self.loss_func(output.float(), labels)
             output_tensors["output"] = loss
-
+        # torch.cuda.synchronize()
+        # end_time = time.time()
+        # print(end_time-start_time)
         return output_tensors
 
 class T5PostProcess(RopalaModule):
@@ -1390,6 +2505,8 @@ class T5PostProcess(RopalaModule):
         self.weight_size = args.padded_vocab_size * args.hidden_size / self.tp_size
 
     def forward(self, input_tensors, input_extra_tensors, output_extra_tensors, profiling=False): 
+        # torch.cuda.synchronize()
+        # start_time = time.time() 
 
         hidden_states = input_tensors["hidden_states"]
         if profiling:
@@ -1415,7 +2532,9 @@ class T5PostProcess(RopalaModule):
                 lm_loss = mpu.vocab_parallel_cross_entropy(lm_logits.float(),
                                                            lm_labels)
             output_tensors["output"] = lm_loss   
-
+        # torch.cuda.synchronize()
+        # end_time = time.time()
+        # print(end_time-start_time)
         return output_tensors
 
 ## Operators for ResNet
@@ -1506,6 +2625,8 @@ class ParallelConvOp(RopalaModule):
             self.output_extra_mats_info = {"input_residual": {"from": "input", "trans":[0, 1, 2, 3, 4]}} 
 
     def forward(self, input_tensors, input_extra_tensors, output_extra_tensors, profiling=False):
+        # torch.cuda.synchronize()
+        # start_time = time.time() 
         output_tensors = {}
         if self.recv_residual:
             if profiling:
@@ -1554,7 +2675,9 @@ class ParallelConvOp(RopalaModule):
             print(f"[DEBUG] rank = {torch.distributed.get_rank()} op = {self.name} output size = {list(output_tensor.size())}")
             if self.send_residual:
                 print(f"[DEBUG] rank = {torch.distributed.get_rank()} op = {self.name} send residual size = {list(input_extra_tensors['input_residual'].size())}")
-
+        # torch.cuda.synchronize()
+        # end_time = time.time()
+        # print(end_time-start_time)
         return output_tensors
 
 
@@ -1581,12 +2704,17 @@ class ParallelBatchNormOp(RopalaModule):
         self.output_mats_info = {"input": {"from": "input", "trans":[0, 1, 2, 3, 4]}} 
 
     def forward(self, input_tensors, input_extra_tensors, output_extra_tensors, profiling=False):
+        # torch.cuda.synchronize()
+        # start_time = time.time() 
         output_tensors = {}
         output_tensor = self.bn(input_tensors["input"])
         output_tensors["input"] = output_tensor
         if DEBUG_OUTPUT:
             print(f"[DEBUG] rank = {torch.distributed.get_rank()} op = {self.name} output size = {list(output_tensor.size())}")
-
+        
+        # torch.cuda.synchronize()
+        # end_time = time.time()
+        # print(end_time-start_time)
         return output_tensors
 
 
@@ -1612,13 +2740,18 @@ class ParallelReLUOp(RopalaModule):
         self.output_mats_info = {"input": {"from": "input", "trans":[0, 1, 2, 3, 4]}} 
 
     def forward(self, input_tensors, input_extra_tensors, output_extra_tensors, profiling=False):
+        # torch.cuda.synchronize()
+        # start_time = time.time() 
         output_tensors = {}
         output_tensor = self.relu(input_tensors["input"])
         output_tensors["input"] = output_tensor
 
         if DEBUG_OUTPUT:
             print(f"[DEBUG] rank = {torch.distributed.get_rank()} op = {self.name} output size = {list(output_tensor.size())}")
-
+        
+        # torch.cuda.synchronize()
+        # end_time = time.time()
+        # print(end_time-start_time)
         return output_tensors
 
 class ParallelMaxPoolOp(RopalaModule):
@@ -1646,12 +2779,18 @@ class ParallelMaxPoolOp(RopalaModule):
         self.output_mats_info = {"input": {"from": "input", "trans":[0, 1, 2, 3, 4]}} 
 
     def forward(self, input_tensors, input_extra_tensors, output_extra_tensors, profiling=False):
+        # torch.cuda.synchronize()
+        # start_time = time.time() 
         output_tensors = {}
         output_tensor = self.maxpool(input_tensors["input"])
         output_tensors["input"] = output_tensor
 
         if DEBUG_OUTPUT:
             print(f"[DEBUG] rank = {torch.distributed.get_rank()} op = {self.name} output size = {list(output_tensor.size())}")
+
+        # torch.cuda.synchronize()
+        # end_time = time.time()
+        # print(end_time-start_time)
         return output_tensors
 
 class ParallelAdapAvgPoolOp(RopalaModule):
@@ -1677,13 +2816,17 @@ class ParallelAdapAvgPoolOp(RopalaModule):
         self.output_mats_info = {"input": {"from": "input", "trans":[0, 1, 2, 3, 4]}} 
 
     def forward(self, input_tensors, input_extra_tensors, output_extra_tensors, profiling=False):
+        # torch.cuda.synchronize()
+        # start_time = time.time() 
         output_tensors = {}
         output_tensor = self.avgpool(input_tensors["input"])
         output_tensors["input"] = output_tensor
 
         if DEBUG_OUTPUT:
             print(f"[DEBUG] rank = {torch.distributed.get_rank()} op = {self.name} output size = {list(output_tensor.size())}")
-
+        # torch.cuda.synchronize()
+        # end_time = time.time()
+        # print(end_time-start_time)
         return output_tensors        
 
 class ParallelFCOp(RopalaModule):
@@ -1709,6 +2852,8 @@ class ParallelFCOp(RopalaModule):
         self.output_mats_info = {"input": {"from": "input", "trans":[0, 1, 2, 3, 4]}} 
 
     def forward(self, input_tensors, input_extra_tensors, output_extra_tensors, profiling=False):
+        # torch.cuda.synchronize()
+        # start_time = time.time() 
         output_tensors = {}
         input_tensor = torch.flatten(input_tensors["input"], 1)
         output_tensor = self.fc(input_tensor)
@@ -1716,4 +2861,8 @@ class ParallelFCOp(RopalaModule):
 
         if DEBUG_OUTPUT:
             print(f"[DEBUG] rank = {torch.distributed.get_rank()} op = {self.name} output size = {list(output_tensor.size())}")
+        
+        # torch.cuda.synchronize()
+        # end_time = time.time()
+        # print(end_time-start_time)
         return output_tensors   

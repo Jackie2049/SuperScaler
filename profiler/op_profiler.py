@@ -16,11 +16,13 @@ from megatron.model.flex_gpt import FlexGPTModel
 from megatron.model.flex_t5 import FlexT5Model
 from megatron.model.flex_ops import gen_op
 from megatron.model import DistributedDataParallel as LocalDDP
+from megatron.model import DistributedDataParallel_Profile as LocalDDP_Profile
 from megatron.utils import unwrap_model
 from megatron.model import Float16Module
 from megatron.utils import debug_mem_report
 from megatron.utils import report_memory
-from model_configs import model_prof_configs, resnet_configs, gpt_configs, t5_configs
+from model_configs import model_prof_configs, resnet_configs, gpt_configs, t5_configs , llama2_config
+
 
 DATA_BASE = 4/(1024 * 1024)
 SKIP_RUNNING = os.environ.get("SKIP_RUNNING", '0') == '1'
@@ -47,7 +49,7 @@ def wrap_op(op):
     for key in op.output_extra_tensors_info:
         op.output_extra_tensors_info[key]["cross_stage"] = True
     all_ranks = mpu.get_ranks_via_pipeline_stage(mpu.get_pipeline_model_parallel_rank())
-    input_mats = np.array(all_ranks).reshape([1, 1, 1, op.dp_size, op.tp_size])    
+    input_mats = np.array(all_ranks).reshape([1, 1, 1, op.dp_size, op.tp_size * op.cp_size])    #TODO if use cp will not affect
     input_mats_ = {}
     for name in op.required_input_specs:
         input_mats_[name] = input_mats
@@ -61,7 +63,7 @@ def wrap_op(op):
         op = Float16Module(op, args) 
 
     if args.DDP_impl == 'local':
-        op = LocalDDP(op,
+        op = LocalDDP_Profile(op,
                           args.accumulate_allreduce_grads_in_fp32,
                           args.use_contiguous_buffers_in_ddp)
         return op
@@ -87,7 +89,7 @@ def get_params_dtype(params_dtype):
         raise RuntimeError(f"data type {params_dtype} not supported.")
     return params_dtype
 
-def get_model(model_name, model_size):
+def get_model(model_name, model_size,seq_len_input = None):
     
     args = get_args()
     if model_name == "resnet":
@@ -97,7 +99,10 @@ def get_model(model_name, model_size):
     elif model_name == "gpt":
         num_layers, seq_len, hidden_size, ffn_hidden_size, num_attention_heads, kv_channels, vocab_size, params_dtype = gpt_configs[model_size]
         params_dtype = get_params_dtype(params_dtype)
-        args.seq_length = seq_len
+        if(seq_len_input !=None):
+            args.seq_length = seq_len_input
+        else:
+            args.seq_length = seq_len
         args.hidden_size = hidden_size
         args.ffn_hidden_size = ffn_hidden_size
         args.num_attention_heads = num_attention_heads
@@ -105,7 +110,6 @@ def get_model(model_name, model_size):
         args.max_position_embeddings = seq_len
         args.padded_vocab_size = vocab_size
         args.num_layers = num_layers
-        args.seq_length = seq_len
         model = FlexGPTModel(num_layers=num_layers, hidden_size=hidden_size, ffn_hidden_size=ffn_hidden_size, num_attention_heads=num_attention_heads, kv_channels=kv_channels, profiling=True)
     elif model_name == "t5":
         num_layers, encoder_seq_length, decoder_seq_length, hidden_size, ffn_hidden_size, num_attention_heads, kv_channels, vocab_size, params_dtype = t5_configs[model_size]
@@ -126,19 +130,20 @@ def get_model(model_name, model_size):
     args.model_name = model_name
     return model
 
-def infer_data_size(op_list, save_filename_prefix, mbs, algo):
+def infer_data_size(op_list, save_filename_prefix, mbs, algo,seq_len):
     '''
     Infer each op's input/output tensor shape, which will be used to generate input/output tensor during the profiling.
     '''
     global input_size_dict, output_size_dict, weight_size_dict, activation_size_dict, input_shape_dict, input_extra_dict
     args = get_args()
     tp_size = args.prof_tp_size
+    cp_size = args.prof_cp_size
 
     prev_extra_size = 0
     for op_info in op_list:
         op_info["op_index"] = 0
-        op_uniq_name = save_filename_prefix + op_info["name"] + f"mbs{mbs}tp_size{tp_size}algo{algo}"
-        op = unwrap_model(gen_op(op_info, algo=algo), (LocalDDP, Float16Module)) 
+        op_uniq_name = save_filename_prefix + op_info["name"] + f"seq_len{seq_len}mbs{mbs}tp_size{tp_size}cp_size{cp_size}algo{algo}"
+        op = unwrap_model(gen_op(op_info, algo=algo), (LocalDDP_Profile, Float16Module)) 
 
         weight_size_dict[op_uniq_name] = np.prod(op.weight_size) * DATA_BASE
         sum_input_size = 0
@@ -150,6 +155,11 @@ def infer_data_size(op_list, save_filename_prefix, mbs, algo):
         for input_name in op.input_tensors_info:
             input_shape = op.input_tensors_info[input_name]["shape"]
             tp_split_dim = op.input_tensors_info[input_name]["tp_split_dim"]
+            try:
+                cp_split_dim = op.input_tensors_info[input_name]["cp_split_dim"]
+            except:
+                print("input_tensors_info",input_name)
+                exit()
             if len(op.required_input_specs[input_name]) == 0 or op.required_input_specs[input_name]["R"] == op.tp_size:
                 apply_tp = False
             elif op.required_input_specs[input_name]["R"] == 1:
@@ -158,7 +168,8 @@ def infer_data_size(op_list, save_filename_prefix, mbs, algo):
                 raise RuntimeError(f"not supported input spec for op ({input_name}): {op.required_input_specs[input_name]}")
             if apply_tp:
                 input_shape[tp_split_dim] //= op.tp_size
-            
+            if(cp_split_dim!=-1):
+                input_shape[cp_split_dim] //= op.cp_size
             _input_shape_dict[input_name] = input_shape
             sum_input_size += np.prod(input_shape) * DATA_BASE
         sum_input_size += prev_extra_size
@@ -167,6 +178,11 @@ def infer_data_size(op_list, save_filename_prefix, mbs, algo):
         for output_name in op.output_tensors_info:
             output_shape = op.output_tensors_info[output_name]["shape"]
             tp_split_dim = op.output_tensors_info[output_name]["tp_split_dim"]
+            try:
+                cp_split_dim = op.output_tensors_info[output_name]["cp_split_dim"]
+            except:
+                print("output_tensors_info",output_name)
+                exit()
             if len(op.output_specs[output_name]) == 0 or op.output_specs[output_name]["R"] == op.tp_size:
                 apply_tp = False
             elif op.output_specs[output_name]["R"] == 1:
@@ -175,6 +191,8 @@ def infer_data_size(op_list, save_filename_prefix, mbs, algo):
                 raise RuntimeError(f"not supportted input spec for op ({output_name}): {op.output_specs[output_name]}")
             if apply_tp:
                 output_shape[tp_split_dim] //= op.tp_size
+            if(cp_split_dim!=-1):
+                output_shape[cp_split_dim] //= op.cp_size
             sum_output_size += np.prod(output_shape) * DATA_BASE
         ## save the inferred size
         activation_size_dict[op_uniq_name] = sum_output_size
@@ -184,6 +202,11 @@ def infer_data_size(op_list, save_filename_prefix, mbs, algo):
         for input_extra_name in op.input_extra_tensors_info:
             input_shape = op.input_extra_tensors_info[input_extra_name]["shape"]
             tp_split_dim = op.input_extra_tensors_info[input_extra_name]["tp_split_dim"]
+            try:
+                cp_split_dim = op.input_extra_tensors_info[input_extra_name]["cp_split_dim"]
+            except:
+                print("input_extra_tensors_info",op,op.input_extra_tensors_info,input_extra_name)
+                exit()
             if op.required_input_extra_specs[input_extra_name]["R"] == op.tp_size:
                 apply_tp = False
             elif op.required_input_extra_specs[input_extra_name]["R"] == 1:
@@ -192,6 +215,9 @@ def infer_data_size(op_list, save_filename_prefix, mbs, algo):
                 raise RuntimeError(f"not supportted input spec for op ({input_extra_name}): {op.required_input_extra_specs[input_extra_name]}")
             if apply_tp:
                 input_shape[tp_split_dim] //= op.tp_size
+            if(cp_split_dim!=-1):
+                input_shape[cp_split_dim] //= op.cp_size
+
             _input_extra_dict[input_extra_name] = input_shape
             ## current workaround for masks.
             if "mask" not in input_extra_name:
@@ -202,6 +228,11 @@ def infer_data_size(op_list, save_filename_prefix, mbs, algo):
         for output_extra_name in op.output_extra_tensors_info:
             output_shape = op.output_extra_tensors_info[output_extra_name]["shape"]
             tp_split_dim = op.output_extra_tensors_info[output_extra_name]["tp_split_dim"]
+            try:
+                cp_split_dim = op.output_extra_tensors_info[output_extra_name]["cp_split_dim"]
+            except:
+                print("output_extra_tensors_info",output_extra_name)
+                exit()
             if op.output_extra_specs[output_extra_name]["R"] == op.tp_size:
                 apply_tp = False
             elif op.output_extra_specs[output_extra_name]["R"] == 1:
@@ -210,10 +241,12 @@ def infer_data_size(op_list, save_filename_prefix, mbs, algo):
                 raise RuntimeError(f"not supportted output spec for op ({output_extra_name}): {op.output_extra_specs[output_extra_name]}")
             if apply_tp:
                 output_shape[tp_split_dim] //= op.tp_size
+            if(cp_split_dim!=-1):
+                output_shape[cp_split_dim] //= op.cp_size
             sum_output_extra_size += np.prod(output_shape) * DATA_BASE
 
-        current_extra_size = prev_extra_size + sum_output_extra_size - sum_input_extra_size
-        print(f"{op_info['name']}: current_extra_size = {current_extra_size}= prev_extra_size {prev_extra_size}+ sum_output_extra_size {sum_output_extra_size}- sum_input_extra_size {sum_input_extra_size}")
+        current_extra_size = prev_extra_size + sum_output_extra_size - sum_input_extra_size # prev_extra_size 指类似残差连接的情况
+        print(f"{op_info['name']}: current_extra_size = {current_extra_size}= prev_extra_size {prev_extra_size}+ sum_output_extra_size {sum_output_extra_size}- sum_input_extra_size {sum_input_extra_size} sum_input_size {sum_input_size}")
         sum_output_size += current_extra_size
         prev_extra_size = current_extra_size
 
@@ -244,8 +277,8 @@ def get_inputs(op_uniq_name, params_dtype):
 
 ## this function is used for resnet, to find same operators.
 ## for GPT and T5, no need to hash op, because the possiblities are less.
-def get_op_hash(op_info, micro_batch_size, tp_size, algo, save_filename_prefix):
-    hash_str = save_filename_prefix + "mbs" + str(micro_batch_size) + "tp" + str(tp_size)
+def get_op_hash(op_info, seq_len,micro_batch_size, tp_size, cp_size, algo, save_filename_prefix):
+    hash_str = save_filename_prefix + "seq_len"+ str(seq_len) + "mbs" + str(micro_batch_size) + "tp" + str(tp_size) + "cp" + str(cp_size)
     args = get_args()
     
     if args.model_name == "resnet":
@@ -293,9 +326,11 @@ def get_outputs_and_grads(output_tensors, output_extra_tensors, grad_type):
     for output_tensor in origin_outputs:
         tensor_shape = list(output_tensor.size())
         if len(tensor_shape) >= 3:
-            pool_op = torch.nn.AdaptiveMaxPool2d(1)
+            # pool_op = torch.nn.AdaptiveMaxPool2d(1)
+            pool_op = torch.nn.AdaptiveAvgPool2d(1)
         elif len(tensor_shape) >= 2:
-            pool_op = torch.nn.AdaptiveMaxPool1d(1)
+            # pool_op = torch.nn.AdaptiveMaxPool1d(1)
+            pool_op = torch.nn.AdaptiveAvgPool1d(1)
         else:
             pool_op = torch.nn.Identity()
         output_tensor_ = pool_op(output_tensor)
@@ -305,7 +340,7 @@ def get_outputs_and_grads(output_tensors, output_extra_tensors, grad_type):
 
     return origin_outputs, output_grads
 
-def profile_op(mbs, algo, op_info, params_dtype, grad_type, op_uniq_name):
+def profile_op(mbs, algo, op_info, params_dtype, grad_type, op_uniq_name): #TODO: 为什么mbs没有用到
     global profiled_results
     op_info["op_index"] = 0
     op = wrap_op(gen_op(op_info, algo=algo))
@@ -348,7 +383,9 @@ def profile_op(mbs, algo, op_info, params_dtype, grad_type, op_uniq_name):
 
         avg_warmup_time = (sum_warmup_time * 1000000) / args.prof_warmup_times
         tensor_value = torch.tensor(avg_warmup_time).cuda()
-        torch.distributed.all_reduce(tensor_value, op=torch.distributed.ReduceOp.AVG)
+        # torch.distributed.all_reduce(tensor_value, op=torch.distributed.ReduceOp.AVG)
+        torch.distributed.all_reduce(tensor_value, op=torch.distributed.ReduceOp.SUM)
+        tensor_value = tensor_value / torch.distributed.get_world_size()
         avg_warmup_time = tensor_value.item()
 
         if args.prof_repeat_threshold is not None and avg_warmup_time >= args.prof_repeat_threshold:
@@ -358,41 +395,52 @@ def profile_op(mbs, algo, op_info, params_dtype, grad_type, op_uniq_name):
             remaining_fwd_times = args.prof_repeat_times[0]
             remaining_bwd_times = args.prof_repeat_times[0]
 
-        if args.prof_warmup_threshold is not None and avg_warmup_time >= args.prof_warmup_threshold:
-            remaining_fwd_times = max(remaining_fwd_times - args.prof_warmup_times, 0)
-            sum_fwd_time += sum_warmup_time
+        # if args.prof_warmup_threshold is not None and avg_warmup_time >= args.prof_warmup_threshold:
+        #     remaining_fwd_times = max(remaining_fwd_times - args.prof_warmup_times, 0)
+        #     sum_fwd_time += sum_warmup_time
 
         ##### forward, sync after all runs
         torch.cuda.synchronize()
         start_time = time.time()
         for index in range(remaining_fwd_times):
-            output_data = op(input_data, input_extra_tensors, output_extra_tensors, profiling=True)          
+            output_data = op(input_data, input_extra_tensors, output_extra_tensors, profiling=True) 
         torch.cuda.synchronize()
         end_time = time.time()   
         sum_fwd_time += end_time - start_time            
-        if args.prof_warmup_threshold is not None and avg_warmup_time >= args.prof_warmup_threshold:
-            avg_fwd_time = sum_fwd_time * 1000000 / (remaining_fwd_times + args.prof_warmup_times)
-        else:
-            avg_fwd_time = sum_fwd_time * 1000000 / remaining_fwd_times
+        # if args.prof_warmup_threshold is not None and avg_warmup_time >= args.prof_warmup_threshold:
+        #     avg_fwd_time = sum_fwd_time * 1000000 / (remaining_fwd_times + args.prof_warmup_times)
+        # else:
+        #     avg_fwd_time = sum_fwd_time * 1000000 / remaining_fwd_times
+        avg_fwd_time = sum_fwd_time * 1000000 / remaining_fwd_times
 
         origin_outputs, output_grads = get_outputs_and_grads(output_data, output_extra_tensors, grad_type) 
 
         ### one-time warmup for backward
-        if op_info["name"] == "encoder-embedding":
+        if op_info["name"] == "encoder-embedding" or  op_info["name"] == "encoder-embedding-v1" :
             torch.autograd.backward(origin_outputs, grad_tensors=output_grads, retain_graph=True)
         else:
-            torch.autograd.grad(outputs=origin_outputs, grad_outputs=output_grads, inputs=input_tensors, allow_unused=False, retain_graph=True)
+            # torch.autograd.grad(outputs=origin_outputs, grad_outputs=output_grads, inputs=input_tensors, allow_unused=False, retain_graph=True)
+            torch.autograd.backward(origin_outputs, output_grads,  retain_graph=True)
+
 
         ## backward, sync after all run
-        torch.cuda.synchronize()
-        start_time = time.time()
+        # torch.cuda.synchronize()
+        # start_time = time.time()
         for index in range(remaining_bwd_times):
-            if op_info["name"] == "encoder-embedding":
+
+            origin_outputs, output_grads = get_outputs_and_grads(output_data, output_extra_tensors, grad_type) 
+            torch.cuda.synchronize()
+            start_time = time.time()
+            if op_info["name"] == "encoder-embedding" or  op_info["name"] == "encoder-embedding-v1" :
                 torch.autograd.backward(origin_outputs, grad_tensors=output_grads, retain_graph=True)
             else:
-                torch.autograd.grad(outputs=origin_outputs, grad_outputs=output_grads, inputs=input_tensors, allow_unused=False, retain_graph=True)
-        torch.cuda.synchronize()
-        end_time = time.time()   
+                # torch.autograd.grad(outputs=origin_outputs, grad_outputs=output_grads, inputs=input_tensors, allow_unused=False, retain_graph=True)
+                torch.autograd.backward(origin_outputs, output_grads,  retain_graph=True)
+            torch.cuda.synchronize()
+            end_time = time.time()
+            sum_bwd_time+=end_time - start_time
+        # torch.cuda.synchronize()
+        # end_time = time.time()   
         sum_bwd_time += end_time - start_time
         avg_bwd_time = sum_bwd_time * 1000000 / remaining_bwd_times
 
@@ -436,7 +484,7 @@ def profile_op(mbs, algo, op_info, params_dtype, grad_type, op_uniq_name):
         outputs.append(output_extra_tensors[output_extra_name])
         output_grads.append(torch.randn(output_extra_tensors[output_extra_name].size(), requires_grad=False, device=torch.cuda.current_device(), dtype=grad_type) )
 
-    if op_info["name"] == "encoder-embedding":
+    if op_info["name"] == "encoder-embedding" or  op_info["name"] == "encoder-embedding-v1" :
         input_tensors = None          
         torch.autograd.backward(outputs, grad_tensors=output_grads, retain_graph=True)                    
     else:
@@ -458,33 +506,36 @@ def profile_op(mbs, algo, op_info, params_dtype, grad_type, op_uniq_name):
 
     return avg_fwd_time, avg_bwd_time, _mem_reserved_fwd, _mem_reserved_bwd, _mem_allocated 
 
-def dump_profiled_results(save_filename_prefix, mbs, algo, op_list):
+
+
+def dump_profiled_results(save_filename_prefix, seq_len,mbs, algo, op_list):
     global profiled_results
     args = get_args()
     if torch.distributed.get_rank() == 0:
         print_rank0(f"====== PROFILING RESULTS ({save_filename_prefix}, mbs = {mbs}, tp = {args.prof_tp_size}, algo = {algo}) ======")
-        save_file_name = f"{save_filename_prefix}_mbs{mbs}_tp{args.prof_tp_size}_algo{algo}.csv"
+        save_file_name = f"{save_filename_prefix}_seq{seq_len}_mbs{mbs}_tp{args.prof_tp_size}_cp{args.prof_cp_size}_algo{algo}.csv"
         result_title = ["op_name", "forward-compute", "backward-compute", "input_size", "output_size", "weights", "activations", "fwd_reserved", "bwd_reserved"] 
-
-        f_result = open(args.prof_path + save_file_name,'w')
-        f_csv = csv.writer(f_result)
-        f_csv.writerow(result_title)
-        for op_info in op_list:
-            op_name = save_filename_prefix + op_info["name"] + f"mbs{mbs}tp_size{args.prof_tp_size}algo{algo}"
-            fwd_time = '{:.3f}'.format(float(profiled_results[op_name][0]))
-            bwd_time = '{:.3f}'.format(float(profiled_results[op_name][1]))            
-            input_size = '{:.3f}'.format(float(profiled_results[op_name][2]))
-            output_size = '{:.3f}'.format(float(profiled_results[op_name][3]))
-            weight_size = '{:.3f}'.format(float(profiled_results[op_name][4]))
-            activations = '{:.3f}'.format(float(profiled_results[op_name][5]))
-            reserved_fwd = '{:.3f}'.format(float(profiled_results[op_name][6]))
-            reserved_bwd = '{:.3f}'.format(float(profiled_results[op_name][7]))
-            f_csv.writerow([op_info["name"], fwd_time, bwd_time, input_size, output_size, weight_size, activations, reserved_fwd, reserved_bwd]) 
-
+    
+        with open(args.prof_path + save_file_name,'w')as f_result:
+            f_csv = csv.writer(f_result)
+            f_csv.writerow(result_title)
+            for op_info in op_list:
+                op_name = save_filename_prefix + op_info["name"] + f"seq_len{seq_len}mbs{mbs}tp_size{args.prof_tp_size}cp_size{args.prof_cp_size}algo{algo}"
+                fwd_time = '{:.3f}'.format(float(profiled_results[op_name][0]))
+                bwd_time = '{:.3f}'.format(float(profiled_results[op_name][1]))            
+                input_size = '{:.3f}'.format(float(profiled_results[op_name][2]))
+                output_size = '{:.3f}'.format(float(profiled_results[op_name][3]))
+                weight_size = '{:.3f}'.format(float(profiled_results[op_name][4]))
+                activations = '{:.3f}'.format(float(profiled_results[op_name][5]))
+                reserved_fwd = '{:.3f}'.format(float(profiled_results[op_name][6]))
+                reserved_bwd = '{:.3f}'.format(float(profiled_results[op_name][7]))
+                f_csv.writerow([op_info["name"], fwd_time, bwd_time, input_size, output_size, weight_size, activations, reserved_fwd, reserved_bwd]) 
+        f_result.close()
         save_dict = {}
         save_dict["profiled_results"] = profiled_results
         save_dict["op_hash_list"] = op_hash_list
-        pickle.dump(save_dict, open(args.prof_cache_file, "wb"))
+        # if(args.prof_cache_file!=None):
+        #     pickle.dump(save_dict, open(args.prof_cache_file, "wb"))
 
 def estimate_profile_time(task):
     global ref_data
@@ -528,35 +579,38 @@ def run_profile(task):
     model = task["model"]
     size = task["size"]
     mbs = task["mbs"]
-
+    seq_len = task["seq_len"]
     args = get_args()
     grad_type = torch.float
-    op_list = get_model(model, size).full_op_list
+
+    op_list = get_model(model, size,seq_len).full_op_list
+
     tp_size = args.prof_tp_size
+    cp_size = args.prof_cp_size
     algo_list = model_prof_configs[model]["algo"]
     params_dtype = args.params_dtype
     save_filename_prefix = f"{model}_{size}"
-
+    print("op_hash_list",op_hash_list)
     args.micro_batch_size = mbs
     for algo in algo_list:
         ## infer the data size according to op specs
-        infer_data_size(op_list, save_filename_prefix, mbs, algo)
+        infer_data_size(op_list, save_filename_prefix, mbs, algo,seq_len)
         # run profiling
         for op_info in op_list:
-            op_uniq_name = save_filename_prefix + op_info["name"] + f"mbs{mbs}tp_size{tp_size}algo{algo}" 
-            op_hash = get_op_hash(op_info, mbs, tp_size, algo, save_filename_prefix)
+            op_uniq_name = save_filename_prefix + op_info["name"] + f"seq_len{seq_len}mbs{mbs}tp_size{tp_size}cp_size{cp_size}algo{algo}" 
+            op_hash = get_op_hash(op_info, seq_len, mbs, tp_size, cp_size, algo, save_filename_prefix)
             if op_uniq_name in profiled_results:
-                print_rank0(f"working on {op_info['name']}, mbs = {mbs}, tp = {tp_size}, algo = {algo} ... Hit same op in cache!!!")  
+                print_rank0(f"working on {op_info['name']}, seq = {seq_len}, mbs = {mbs}, tp = {tp_size}, algo = {algo} ... Hit same op in cache!!!")  
                 continue
             elif op_hash in op_hash_list:
-                print_rank0(f"working on {op_info['name']}, mbs = {mbs}, tp = {tp_size}, algo = {algo} ... Hit identical op in cache!!!")  
+                print_rank0(f"working on {op_info['name']}, seq = {seq_len}, mbs = {mbs}, tp = {tp_size}, algo = {algo} op_hash = {op_hash} ... Hit identical op in cache!!!")  
                 _profiled_results = list(profiled_results[op_hash_list[op_hash]])
                 _profiled_results[2] = input_size_dict[op_uniq_name]
                 _profiled_results[3] = output_size_dict[op_uniq_name]
                 profiled_results[op_uniq_name] = _profiled_results
                 continue                             
             else:
-                print_rank0(f"working on {op_info['name']}, mbs = {mbs}, tp = {tp_size}, algo = {algo} ... ")  
+                print_rank0(f"working on {op_info['name']}, seq = {seq_len}, mbs = {mbs}, tp = {tp_size}, algo = {algo} ... ")  
                 try:
                     if SKIP_RUNNING:
                         _fwd_time, _bwd_time, _reserved_fwd, _reserved_bwd, _allocated_fwd = 0, 0, 0, 0, 0
@@ -569,7 +623,7 @@ def run_profile(task):
             
             profiled_results[op_uniq_name] = [_fwd_time, _bwd_time, input_size_dict[op_uniq_name], output_size_dict[op_uniq_name], weight_size_dict[op_uniq_name], _allocated_fwd, _reserved_fwd, _reserved_bwd]
             op_hash_list[op_hash] = op_uniq_name
-        dump_profiled_results(save_filename_prefix, mbs, algo, op_list)
+        dump_profiled_results(save_filename_prefix,seq_len, mbs, algo, op_list)
 
 def get_prof_tasks_by_rank(all_tasks, num_nodes, node_rank):
     '''
@@ -607,7 +661,8 @@ if __name__ == "__main__":
     args = get_args()
 
     ## read cached database if exists
-    if os.path.exists(args.prof_cache_file):
+    if args.prof_cache_file!=None and os.path.exists(args.prof_cache_file):
+        print(f"read args.prof_cache_file {args.prof_cache_file}")
         cached_results = pickle.load(open(args.prof_cache_file, "rb"))
         profiled_results = cached_results["profiled_results"]
         op_hash_list = cached_results["op_hash_list"]
@@ -621,19 +676,22 @@ if __name__ == "__main__":
     model_names = ["resnet", "gpt", "t5"] if args.prof_model_name == "all" else [args.prof_model_name]
     for model in model_names:
         model_sizes = model_prof_configs[model]["model_size"] if args.prof_model_size == "all" else [args.prof_model_size]
-        for size in model_sizes:
-            if args.prof_mbs_list is None:
-                micro_batch_sizes = model_prof_configs[model]["mbs"]
-            else:
-                micro_batch_sizes = args.prof_mbs_list
-            for mbs in micro_batch_sizes:
-                all_prof_tasks.append({"model": model, "size": size, "mbs": mbs})
+        for seq_len in args.prof_seq_len_list:
+            for size in model_sizes:
+                if args.prof_mbs_list is None:
+                    micro_batch_sizes = model_prof_configs[model]["mbs"]
+                    # micro_batch_sizes =  [1,2,4,8]
+                else:
+                    micro_batch_sizes = args.prof_mbs_list
+                    # micro_batch_sizes = [1,2,4,8]
+                for mbs in micro_batch_sizes:
+                    all_prof_tasks.append({"model": model, "size": size, "mbs": mbs , "seq_len":seq_len})
 
     ## distribute profiling tasks if using multiple nodes
-    if args.prof_num_nodes is not None:
-        new_hash_list = []
-        ref_data = pickle.load(open(args.prof_ref_data, "rb"))["profiled_results"]
-        all_prof_tasks = get_prof_tasks_by_rank(all_prof_tasks, args.prof_num_nodes, args.prof_node_rank)
+    # if args.prof_num_nodes is not None:
+    #     new_hash_list = []
+    #     ref_data = pickle.load(open(args.prof_ref_data, "rb"))["profiled_results"]
+    #     all_prof_tasks = get_prof_tasks_by_rank(all_prof_tasks, args.prof_num_nodes, args.prof_node_rank)
 
     ## run profiling tasks
     for prof_task in all_prof_tasks:

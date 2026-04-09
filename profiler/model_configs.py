@@ -12,7 +12,7 @@ model_prof_configs = {
     "gpt": {
         "dtype": "fp16",
         "model_size": ["350M", "1_3B", "2_6B", "6_7B", "13B", "scale-layer"],
-        "mbs": [1, 2, 4, 8],
+        "mbs": [1,2,4,8],
         "algo": [0, 1]
     },
     "t5": {
@@ -40,7 +40,10 @@ gpt_configs = {
     "2_6B": (1, 2048, 2560, 2560*4, 32, 2560//32, 51200, "fp16"),
     "6_7B": (1, 2048, 4096, 4096*4, 32, 4096//32, 51200, "fp16"),
     "13B": (1, 2048, 5120, 5120*4, 40, 5120//40, 51200, "fp16"),
-    "scale-layer": (1, 2048, 512, 512*4, 8, 512//8, 51200, "fp16")
+    "scale-layer": (1, 2048, 512, 512*4, 8, 512//8, 51200, "fp16"),
+    "7b": (1 ,2048, 4096, 11008, 32, 4096//32, 32000, "fp16" ),
+    "34b": (1 , 2048, 8192, 22016 , 64 , 8192//64, 32000, "fp16" ),
+    "70B": (1 , 2048, 8192, 28672 , 64 , 8192//64, 32000, "fp16" ),
 }
 
 # model_size: (num_layers, encoder_seq_length, decoder_seq_length, hidden_size, ffn_hidden_size, num_attention_heads, kv_channels, vocab_size, params_dtype)

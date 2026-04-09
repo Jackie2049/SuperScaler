@@ -29,6 +29,7 @@ from torch.autograd.variable import Variable
 from megatron import get_args
 from megatron import get_num_microbatches
 from megatron import get_timers
+from megatron import get_memory_record
 from megatron import mpu
 from megatron import p2p_communication
 from megatron.utils import unwrap_model
@@ -46,21 +47,22 @@ def get_forward_backward_func():
         forward_backward_func = forward_backward_no_pipelining
     return forward_backward_func
 
-def forward_step(forward_step_func, data_iterator, model, input_tensor, losses_reduced, extra_tensors = None):
+def forward_step(forward_step_func, data_iterator, model, input_tensor, losses_reduced, extra_tensors = None, current_data_idx = None, iteration=None):
     """Forward step for passed-in model.
 
     If first stage, input tensor is obtained from data_iterator, otherwise
     passed-in input_tensor is used.
 
     Returns output tensor."""
- 
+    memory = get_memory_record()
+
     timers = get_timers()
     timers('forward-compute').start()
     unwrapped_model = unwrap_model(
         model, (torchDDP, LocalDDP, Float16Module))
     unwrapped_model.set_input_tensor(input_tensor)
-
-    output_tensor, output_extra_tensors, loss_func = forward_step_func(data_iterator, model, extra_tensors)
+    memory.record("forward")
+    output_tensor, output_extra_tensors, loss_func = forward_step_func(data_iterator, model, extra_tensors,current_data_idx,iteration)
 
     if mpu.is_pipeline_last_stage():
         output_tensor = loss_func(output_tensor)
@@ -165,9 +167,9 @@ def backward_step(optimizer, input_tensor, output_tensor, output_tensor_grad, ex
 
     args = get_args()
     timers = get_timers()
-
+    memory = get_memory_record()
     timers('backward-compute').start()
-
+    memory.record("backward")
     update_output_extra_tensors_grad(output_extra_tensors, output_extra_tensors_grad)
     output_tensor, output_tensor_grad = retain_input_tensors_grad_and_check_output_grad(input_tensor, extra_tensors, output_tensor, output_tensor_grad)
 
@@ -202,7 +204,7 @@ def forward_backward_no_pipelining(forward_step_func, data_iterator, model,
     Returns dictionary with losses."""
     assert len(model) == 1
     model = model[0]
-
+    timers('forward-backward').start()
     context_handler = dummy_handler
     if isinstance(model, torchDDP):
         context_handler = model.no_sync
@@ -225,7 +227,7 @@ def forward_backward_no_pipelining(forward_step_func, data_iterator, model,
 
     if not forward_only:
         backward_step(optimizer, input_tensor, output_tensor, output_tensor_grad, model=model)
-
+    timers('forward-backward').stop()
     return losses_reduced
 
 
@@ -532,18 +534,147 @@ def delete_tensors(tensor_dict):
 
 def forward_backward_pipelining_without_interleaving(forward_step_func, data_iterator,
                                                      model, optimizer, timers,
+                                                     forward_only,iteration):
+    """Run non-interleaved 1F1B schedule, with communication between pipeline
+    stages.
+
+    Returns dictionary with losses if the last stage, empty dict otherwise."""
+    timers = get_timers()
+    timers('forward-backward').start()
+    assert len(model) == 1
+    model = model[0]
+    recv_forward_idx = 0
+    recv_backward_idx = 0
+    current_data_idx = 0
+    args = get_args()
+    # Compute number of warmup microbatches.
+    # num_microbatches = len(args.mbs_seq[args.current_pipe])
+    num_microbatches = args.nbs_each_iter[iteration]
+    num_warmup_microbatches = \
+        (mpu.get_pipeline_model_parallel_world_size() -
+         mpu.get_pipeline_model_parallel_rank() - 1)
+    num_warmup_microbatches = min(
+        num_warmup_microbatches,
+        num_microbatches)
+    num_microbatches_remaining = \
+        num_microbatches - num_warmup_microbatches
+    print(f"rank {torch.distributed.get_rank()} num_microbatches: {num_microbatches}, num_warmup_microbatches: {num_warmup_microbatches}, num_microbatches_remaining: {num_microbatches_remaining}")
+    input_tensors = []
+    output_tensors = []
+    losses_reduced = []
+
+    input_extra_tensors_list = []
+    output_extra_tensors_list = []
+
+    # Run warmup forward passes.
+    for i in range(num_warmup_microbatches):  
+        # print(f"rank {torch.distributed.get_rank()} receiving forward tensor idx {recv_forward_idx}")
+        input_tensor, extra_tensors = p2p_communication.recv_forward(timers,False,recv_forward_idx)
+        recv_forward_idx+=1
+        output_tensor, output_extra_tensors = forward_step(forward_step_func, data_iterator, model,
+                                     input_tensor, losses_reduced, extra_tensors,current_data_idx,iteration)
+        # print(f"rank {torch.distributed.get_rank()} sending forward tensor idx {recv_forward_idx-1}")
+        p2p_communication.send_forward(output_tensor, output_extra_tensors, timers,False)
+        current_data_idx+=1
+        if not forward_only: 
+            input_tensors.append(input_tensor)
+            output_tensors.append(output_tensor)
+            input_extra_tensors_list.append(extra_tensors)
+            output_extra_tensors_list.append(output_extra_tensors)
+
+    # Before running 1F1B, need to receive first forward tensor.
+    # If all microbatches are run in warmup / cooldown phase, then no need to
+    # receive this tensor here.
+    if num_microbatches_remaining > 0:       
+        input_tensor, extra_tensors = p2p_communication.recv_forward(timers,False,recv_forward_idx)
+        recv_forward_idx+=1
+
+    # Run 1F1B in steady state.
+    for i in range(num_microbatches_remaining):      
+        last_iteration = (i == (num_microbatches_remaining - 1))
+
+        output_tensor, output_extra_tensors = forward_step(forward_step_func, data_iterator, model,
+                                     input_tensor, losses_reduced, extra_tensors,current_data_idx,iteration)
+        current_data_idx +=1
+        if forward_only:
+            p2p_communication.send_forward(output_tensor, output_extra_tensors, timers, False,)
+        else:
+            output_tensor_grad, output_extra_tensors_grad = \
+                p2p_communication.send_forward_recv_backward(output_tensor, output_extra_tensors, timers,False,recv_backward_idx)
+            recv_backward_idx +=1
+
+        # Add input_tensor and output_tensor to end of list, then pop from the
+        # start of the list for backward pass.
+        if not forward_only: 
+            input_tensors.append(input_tensor)
+            output_tensors.append(output_tensor)
+            input_extra_tensors_list.append(extra_tensors)
+            output_extra_tensors_list.append(output_extra_tensors)     
+
+        if forward_only:
+            if not last_iteration:
+                input_tensor, extra_tensors = p2p_communication.recv_forward(timers,False,recv_forward_idx)
+                recv_forward_idx+=1
+        else:
+            input_tensor, output_tensor = input_tensors.pop(0), output_tensors.pop(0)
+            extra_tensors, output_extra_tensors = input_extra_tensors_list.pop(0), output_extra_tensors_list.pop(0)
+
+            input_tensor_grad, extra_tensors_grad = \
+                backward_step(optimizer, input_tensor, output_tensor, output_tensor_grad, extra_tensors, output_extra_tensors, 
+                              output_extra_tensors_grad, model)
+
+            delete_tensors(output_extra_tensors)
+            delete_tensors(output_extra_tensors_grad)
+
+            if last_iteration:
+                input_tensor = None
+                p2p_communication.send_backward(input_tensor_grad, extra_tensors_grad, timers ,False)
+            else:            
+                input_tensor, extra_tensors = \
+                    p2p_communication.send_backward_recv_forward(
+                        input_tensor_grad, extra_tensors_grad, timers,False, recv_forward_idx)
+                recv_forward_idx +=1
+
+    # Run cooldown backward passes.
+    if not forward_only:
+        for i in range(num_warmup_microbatches):        
+            input_tensor = input_tensors.pop(0)
+            output_tensor = output_tensors.pop(0)
+            extra_tensors = input_extra_tensors_list.pop(0)
+            output_extra_tensors = output_extra_tensors_list.pop(0)
+
+            output_tensor_grad, output_extra_tensors_grad = p2p_communication.recv_backward(timers,False,recv_backward_idx)
+            recv_backward_idx+=1
+            input_tensor_grad, extra_tensors_grad = \
+                backward_step(optimizer, input_tensor, output_tensor, output_tensor_grad, extra_tensors, output_extra_tensors, 
+                              output_extra_tensors_grad, model)
+
+            delete_tensors(output_extra_tensors)
+            delete_tensors(output_extra_tensors_grad)            
+
+            p2p_communication.send_backward(input_tensor_grad, extra_tensors_grad, timers)
+    timers('forward-backward').stop()
+    return losses_reduced
+
+
+
+def forward_backward_pipelining_without_interleaving_simi(forward_step_func, data_iterator,
+                                                     model, optimizer, timers,
                                                      forward_only):
     """Run non-interleaved 1F1B schedule, with communication between pipeline
     stages.
 
     Returns dictionary with losses if the last stage, empty dict otherwise."""
     timers = get_timers()
-
+    timers('forward-backward').start()
     assert len(model) == 1
     model = model[0]
-
+    recv_forward_idx = 0
+    recv_backward_idx = 0
+    current_data_idx = 0
+    args = get_args()
     # Compute number of warmup microbatches.
-    num_microbatches = get_num_microbatches()
+    num_microbatches = len(args.mbs_seq[args.current_pipe])
     num_warmup_microbatches = \
         (mpu.get_pipeline_model_parallel_world_size() -
          mpu.get_pipeline_model_parallel_rank() - 1)
@@ -562,13 +693,12 @@ def forward_backward_pipelining_without_interleaving(forward_step_func, data_ite
 
     # Run warmup forward passes.
     for i in range(num_warmup_microbatches):  
-        input_tensor, extra_tensors = p2p_communication.recv_forward(timers)
-
+        input_tensor, extra_tensors = p2p_communication.recv_forward(timers,True,recv_forward_idx)
+        recv_forward_idx+=1
         output_tensor, output_extra_tensors = forward_step(forward_step_func, data_iterator, model,
-                                     input_tensor, losses_reduced, extra_tensors)
-
-        p2p_communication.send_forward(output_tensor, output_extra_tensors, timers)
-
+                                     input_tensor, losses_reduced, extra_tensors,current_data_idx)
+        p2p_communication.send_forward(output_tensor, output_extra_tensors, timers,True)
+        current_data_idx+=1
         if not forward_only: 
             input_tensors.append(input_tensor)
             output_tensors.append(output_tensor)
@@ -579,20 +709,23 @@ def forward_backward_pipelining_without_interleaving(forward_step_func, data_ite
     # If all microbatches are run in warmup / cooldown phase, then no need to
     # receive this tensor here.
     if num_microbatches_remaining > 0:       
-        input_tensor, extra_tensors = p2p_communication.recv_forward(timers)
+        input_tensor, extra_tensors = p2p_communication.recv_forward(timers,True,recv_forward_idx)
+        recv_forward_idx+=1
 
     # Run 1F1B in steady state.
     for i in range(num_microbatches_remaining):      
         last_iteration = (i == (num_microbatches_remaining - 1))
 
         output_tensor, output_extra_tensors = forward_step(forward_step_func, data_iterator, model,
-                                     input_tensor, losses_reduced, extra_tensors)
-
+                                     input_tensor, losses_reduced, extra_tensors,current_data_idx)
+        current_data_idx +=1
         if forward_only:
-            p2p_communication.send_forward(output_tensor, output_extra_tensors, timers)
-        else:        
+            p2p_communication.send_forward(output_tensor, output_extra_tensors, timers, True,)
+
+        else:
             output_tensor_grad, output_extra_tensors_grad = \
-                p2p_communication.send_forward_recv_backward(output_tensor, output_extra_tensors, timers)
+                p2p_communication.send_forward_recv_backward(output_tensor, output_extra_tensors, timers,True,recv_backward_idx)
+            recv_backward_idx +=1
 
         # Add input_tensor and output_tensor to end of list, then pop from the
         # start of the list for backward pass.
@@ -604,7 +737,8 @@ def forward_backward_pipelining_without_interleaving(forward_step_func, data_ite
 
         if forward_only:
             if not last_iteration:
-                input_tensor, extra_tensors = p2p_communication.recv_forward(timers)
+                input_tensor, extra_tensors = p2p_communication.recv_forward(timers,True,recv_forward_idx)
+                recv_forward_idx+=1
         else:
             input_tensor, output_tensor = input_tensors.pop(0), output_tensors.pop(0)
             extra_tensors, output_extra_tensors = input_extra_tensors_list.pop(0), output_extra_tensors_list.pop(0)
@@ -618,11 +752,12 @@ def forward_backward_pipelining_without_interleaving(forward_step_func, data_ite
 
             if last_iteration:
                 input_tensor = None
-                p2p_communication.send_backward(input_tensor_grad, extra_tensors_grad, timers)
+                p2p_communication.send_backward(input_tensor_grad, extra_tensors_grad, timers ,True)
             else:            
                 input_tensor, extra_tensors = \
                     p2p_communication.send_backward_recv_forward(
-                        input_tensor_grad, extra_tensors_grad, timers)
+                        input_tensor_grad, extra_tensors_grad, timers,True, recv_forward_idx)
+                recv_forward_idx +=1
 
     # Run cooldown backward passes.
     if not forward_only:
@@ -632,8 +767,8 @@ def forward_backward_pipelining_without_interleaving(forward_step_func, data_ite
             extra_tensors = input_extra_tensors_list.pop(0)
             output_extra_tensors = output_extra_tensors_list.pop(0)
 
-            output_tensor_grad, output_extra_tensors_grad = p2p_communication.recv_backward(timers)
-
+            output_tensor_grad, output_extra_tensors_grad = p2p_communication.recv_backward(timers,True,recv_backward_idx)
+            recv_backward_idx+=1
             input_tensor_grad, extra_tensors_grad = \
                 backward_step(optimizer, input_tensor, output_tensor, output_tensor_grad, extra_tensors, output_extra_tensors, 
                               output_extra_tensors_grad, model)
@@ -642,5 +777,5 @@ def forward_backward_pipelining_without_interleaving(forward_step_func, data_ite
             delete_tensors(output_extra_tensors_grad)            
 
             p2p_communication.send_backward(input_tensor_grad, extra_tensors_grad, timers)
-
+    timers('forward-backward').stop()
     return losses_reduced

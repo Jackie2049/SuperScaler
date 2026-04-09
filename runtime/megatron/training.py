@@ -36,6 +36,7 @@ from torch.nn.parallel.distributed import DistributedDataParallel as torchDDP
 
 from megatron import get_args
 from megatron import get_timers
+from megatron import get_memory_record
 from megatron import get_tensorboard_writer
 from megatron import get_current_global_batch_size
 from megatron import get_num_microbatches
@@ -58,11 +59,13 @@ from megatron.data.data_samplers import build_pretraining_data_loader
 from megatron.utils import calc_params_l2_norm
 from megatron.schedules import forward_backward_no_pipelining
 from megatron.schedules import forward_backward_pipelining_without_interleaving
+from megatron.schedules import forward_backward_pipelining_without_interleaving_simi
 from megatron.schedules import forward_backward_pipelining_with_interleaving
 from megatron.utils import report_memory
 from megatron.mpu.utils import ensure_divisibility
 from torch.profiler import profile, record_function, ProfilerActivity
-
+from megatron.prefix_match import process_in_order,partition_micro_batch,kk_partition,get_store_shared_tensor, partition_micro_batch_token_level
+import torch.cuda.nvtx as nvtx
 import csv
 import os
 import gc
@@ -79,6 +82,306 @@ def print_datetime(string):
     print(f"[rank {torch.distributed.get_rank()}] sync")
     time_str = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
     print_rank_0('[' + string + '] datetime: {} '.format(time_str))
+
+
+
+
+
+def initialize_data():
+    args = get_args()
+    tokenized_data = torch.load(args.input_token_path)
+    current_pipe = args.current_pipe
+    pipe_num = args.pipe_num * args.dp_simi
+
+    data = []
+
+    for uid in tokenized_data.keys():
+        for tracj_id in tokenized_data[uid].keys():
+            for turn in tokenized_data[uid][tracj_id].keys():
+                tokenized_data[uid][tracj_id][turn] = tokenized_data[uid][tracj_id][turn]
+                data.append(tokenized_data[uid][tracj_id][turn])
+
+    # 打乱 data
+    np.random.seed(43)
+    np.random.shuffle(data)
+
+
+    distributed_data = []
+    for i in range(len(data)):
+        if i % pipe_num == current_pipe:
+            distributed_data.append(data[i])
+    
+    print("len of distributed data for pipe ", current_pipe, " is ", len(distributed_data))
+    # mbs = args.micro_batch_size
+    gbs = len(distributed_data)+1  # global batch size
+
+    if(args.enable_token_level_balance):
+        part_mbs, cache_ratio_list = partition_micro_batch_token_level(distributed_data, partition_n=100,max_token=args.max_token_num)
+    else:
+        np.random.seed(44)
+        np.random.shuffle(distributed_data)
+        part_mbs, cache_ratio_list = partition_micro_batch(distributed_data, partition_n=100,max_token=args.max_token_num)
+
+    args.train_iters= 1
+
+    args.train_iters += args.system_warm 
+    print("Args train iters after adding system warmup: ", args.train_iters)
+    args.nbs_each_iter = {}
+    args.gbs_each_iter = []
+    for i in range(args.system_warm):
+        args.gbs_each_iter.append(gbs)
+        args.nbs_each_iter[i] = gbs // 4
+
+    collective_mbs_data = []
+    args.mbs_each_forward =  [ len(mb) for mb in part_mbs]
+
+    last_forward_id = 0
+    forward_id = 0
+    current_sample = 0
+    for i in range(args.system_warm,args.train_iters):
+        if (i+1-args.system_warm)*gbs <= len(distributed_data):
+            args.gbs_each_iter.append(gbs)
+        else:
+            args.gbs_each_iter.append(len(distributed_data) - (i-args.system_warm) * gbs)
+        while(current_sample < args.gbs_each_iter[-1]):
+            if forward_id >= len(args.mbs_each_forward) or current_sample + args.mbs_each_forward[forward_id] >= args.gbs_each_iter[-1]:
+                break
+            current_sample += args.mbs_each_forward[forward_id]
+            forward_id += 1
+        args.nbs_each_iter[i] = forward_id - last_forward_id
+        last_forward_id = forward_id
+        current_sample = 0
+
+    last_idx = 0
+    args.shared_prefix_len = []
+    args.store_for_sample_idx = []
+    args.shared_for_sample_idx = []
+    args.cache_ratio_list = [0.0] * len(args.mbs_each_forward)
+    args.batch_idx_mapping_sample_idx = []
+
+
+    if(args.intra_batch_share != True):
+        shared_prefix_len, store_for_sample_idx, shared_for_sample_idx = get_store_shared_tensor(distributed_data)
+        for i in args.mbs_each_forward:
+            start_idx = last_idx
+            end_idx = min(last_idx + i, len(distributed_data))
+            # 如果shared 长度等于该micro batch长度，则说明该micro batch不需要计算，将它剔除
+            if sum(shared_prefix_len[start_idx:end_idx]) == sum([ len(distributed_data[j]) for j in range(start_idx, end_idx)]):
+                args.nbs_each_iter[args.train_iters -1] -= 1
+                # print("remove last micro batch ", start_idx, end_idx, " from the last iteration")
+                last_idx = end_idx
+                continue
+            collective_mbs_data.append(distributed_data[start_idx:end_idx])
+            args.shared_prefix_len.append(shared_prefix_len[start_idx:end_idx])
+            args.store_for_sample_idx.append(store_for_sample_idx[start_idx:end_idx])
+            args.shared_for_sample_idx.append(shared_for_sample_idx[start_idx:end_idx])
+            args.batch_idx_mapping_sample_idx.append((start_idx, end_idx))
+            last_idx = end_idx
+    else:
+        for i in args.mbs_each_forward:
+            start_idx = last_idx
+            end_idx = min(last_idx + i, len(distributed_data))
+            shared_prefix_len, store_for_sample_idx, shared_for_sample_idx = get_store_shared_tensor(distributed_data[start_idx:end_idx])
+            collective_mbs_data.append(distributed_data[start_idx:end_idx])
+            args.shared_prefix_len.append(shared_prefix_len)
+            args.store_for_sample_idx.append(store_for_sample_idx)
+            args.shared_for_sample_idx.append(shared_for_sample_idx)
+            args.batch_idx_mapping_sample_idx.append((start_idx, end_idx))
+            last_idx = end_idx
+    args.distributed_data = collective_mbs_data
+    # print("args.shared_prefix_len",args.shared_prefix_len)
+    cache_token = sum([sum(micro_batch_cache_time) for micro_batch_cache_time in args.shared_prefix_len])
+    total_token = sum([len(d) for d in distributed_data])
+    print("pipeline", current_pipe, ": total tokens ", total_token, "cache token ", cache_token, "compute token ", total_token - cache_token, "cache ratio ", 1 - (total_token - cache_token)/ total_token)
+    print("train iters = ", args.train_iters, "nbs_each_iter" ,args.nbs_each_iter )
+
+
+
+
+def balance_initialize_data():
+    args = get_args()
+    tokenized_data = torch.load(args.input_token_path)
+    current_pipe = args.current_pipe
+    pipe_num = args.pipe_num * args.dp_simi
+
+    total_data = []
+    total_tokens = 0
+    uid_data_order = []
+    uid_data_comp_count = []
+    global_len = 0
+    partition_n = pipe_num
+    part_id  = current_pipe
+    for uid in tokenized_data.keys():
+        uid_data = []
+        for tracj_id in tokenized_data[uid].keys():
+            if(type(tokenized_data[uid][tracj_id]) == list and len(tokenized_data[uid][tracj_id]) >0 and type(tokenized_data[uid][tracj_id][0]) == list): # Tree GRPO
+                for turn in range(len(tokenized_data[uid][tracj_id])):
+                    total_data.append(tokenized_data[uid][tracj_id][turn])
+                    uid_data.append(tokenized_data[uid][tracj_id][turn])
+                    global_len += len(tokenized_data[uid][tracj_id][turn])
+            elif(type(tokenized_data[uid][tracj_id]) == list): # Tree Step
+                total_data.append(tokenized_data[uid][tracj_id])
+                uid_data.append(tokenized_data[uid][tracj_id])
+                global_len += len(tokenized_data[uid][tracj_id])
+            elif(type(tokenized_data[uid][tracj_id]) == dict): # Step
+                for turn in tokenized_data[uid][tracj_id].keys():
+                    if(args.token_mode and int(turn) < len(tokenized_data[uid][tracj_id]) -1):
+                        continue
+                    total_data.append(tokenized_data[uid][tracj_id][turn])
+                    uid_data.append(tokenized_data[uid][tracj_id][turn])
+                    global_len += len(tokenized_data[uid][tracj_id][turn])
+            else:
+                raise ValueError("tokenized_data format error")
+        uid_data_comp_count.append(process_in_order(uid_data))
+        uid_data_order.append(uid)
+
+    global_compu_count = process_in_order(total_data)
+    print("global len ", global_len, " global compu count ", global_compu_count, "cache ratio ", 1- global_compu_count / global_len)
+    
+    distributed_data = []
+    if(args.dp_workload_balance):
+        kk_partitions, kk_sums, kk_order = kk_partition(uid_data_comp_count, uid_data_order, partition_n)
+        print("pipe ", current_pipe, " kk sums ", kk_sums)
+        # print(f"Processing partition {part_idx} with Karmarkar-Karp assignment")
+        part_uids = [kk_order[part_id][i] for i in range(len(kk_order[part_id])) if uid_data_comp_count[uid_data_order.index(kk_order[part_id][i])] in kk_partitions[part_id]]
+        # print("pipe ", current_pipe, " get kk partition uids ", part_uids)
+        for uid in part_uids:
+            for tracj_id in tokenized_data[uid].keys():
+                if(type(tokenized_data[uid][tracj_id]) == list and len(tokenized_data[uid][tracj_id]) >0 and type(tokenized_data[uid][tracj_id][0]) == list):
+                    for turn in range(len(tokenized_data[uid][tracj_id])):
+                        distributed_data.append(tokenized_data[uid][tracj_id][turn])
+                        total_tokens += len(tokenized_data[uid][tracj_id][turn])
+                elif(type(tokenized_data[uid][tracj_id])== list):
+                    distributed_data.append(tokenized_data[uid][tracj_id])
+                    total_tokens += len(tokenized_data[uid][tracj_id])
+                elif(type(tokenized_data[uid][tracj_id]) == dict):
+                    for turn in tokenized_data[uid][tracj_id].keys():
+                        if(args.token_mode and int(turn) < len(tokenized_data[uid][tracj_id]) -1):
+                            continue
+                        distributed_data.append(tokenized_data[uid][tracj_id][turn])
+                        total_tokens += len(tokenized_data[uid][tracj_id][turn])
+                else:
+                    raise ValueError("tokenized_data format error")
+    else:
+        np.random.seed(43)
+        np.random.shuffle(total_data)
+        for i in range(len(total_data)):
+            if i % pipe_num == current_pipe:
+                distributed_data.append(total_data[i])
+                total_tokens += len(total_data[i])
+    count = process_in_order(distributed_data)
+    
+    print("len of distributed data for pipe ", current_pipe, " is ", len(distributed_data))
+    # mbs = args.micro_batch_size
+    gbs = len(distributed_data)+1  # global batch size
+
+    if(args.enable_token_level_balance):
+        part_mbs = partition_micro_batch_token_level(distributed_data, partition_n=100,max_token=args.max_token_num)
+    else:
+        np.random.seed(44)
+        np.random.shuffle(distributed_data)
+        part_mbs = partition_micro_batch(distributed_data, partition_n=100, max_token=args.max_token_num)
+
+    args.train_iters= 1
+
+    args.train_iters += args.system_warm 
+    print("Args train iters after adding system warmup: ", args.train_iters)
+    args.nbs_each_iter = {}
+    args.gbs_each_iter = []
+    for i in range(args.system_warm):
+        args.gbs_each_iter.append(gbs)
+        args.nbs_each_iter[i] = 32
+
+    collective_mbs_data = []
+    args.mbs_each_forward =  [ len(mb) for mb in part_mbs]
+
+    last_forward_id = 0
+    forward_id = 0
+    current_sample = 0
+
+    # args.nbs_each_iter[args.system_warm] = len(part_mbs)
+    for i in range(args.system_warm,args.train_iters):
+        if (i+1-args.system_warm)*gbs <= len(distributed_data):
+            args.gbs_each_iter.append(gbs)
+        else:
+            args.gbs_each_iter.append(len(distributed_data) - (i-args.system_warm) * gbs)
+        while(current_sample < args.gbs_each_iter[-1]):
+            if forward_id >= len(args.mbs_each_forward) or current_sample + args.mbs_each_forward[forward_id] >= args.gbs_each_iter[-1]:
+                break
+            current_sample += args.mbs_each_forward[forward_id]
+            forward_id += 1
+        args.nbs_each_iter[i] = forward_id - last_forward_id
+        last_forward_id = forward_id
+        current_sample = 0
+
+    last_idx = 0
+    args.shared_prefix_len = []
+    args.store_for_sample_idx = []
+    args.shared_for_sample_idx = []
+    args.batch_idx_mapping_sample_idx = []
+
+    shared_prefix_len, store_for_sample_idx, shared_for_sample_idx = get_store_shared_tensor(distributed_data)
+    for i in args.mbs_each_forward:
+        start_idx = last_idx
+        end_idx = min(last_idx + i, len(distributed_data))
+        if sum(shared_prefix_len[start_idx:end_idx]) == sum([ len(distributed_data[j]) for j in range(start_idx, end_idx)]):
+            args.nbs_each_iter[args.train_iters -1] -= 1
+            # print("remove last micro batch ", start_idx, end_idx, " from the last iteration")
+            last_idx = end_idx
+            continue
+        collective_mbs_data.append(distributed_data[start_idx:end_idx])
+        args.shared_prefix_len.append(shared_prefix_len[start_idx:end_idx])
+        args.store_for_sample_idx.append(store_for_sample_idx[start_idx:end_idx])
+        args.shared_for_sample_idx.append(shared_for_sample_idx[start_idx:end_idx])
+        last_idx = end_idx
+        args.batch_idx_mapping_sample_idx.append((start_idx, end_idx))
+
+    print("args.shared_for_sample_idx:", args.shared_for_sample_idx[1])
+    print("args.store_for_sample_idx:", args.store_for_sample_idx[1])
+    args.distributed_data = collective_mbs_data
+    cache_token = sum([sum(micro_batch_cache_time) for micro_batch_cache_time in args.shared_prefix_len])
+    total_token = sum([len(d) for d in distributed_data])
+    print("pipeline", current_pipe, ": total tokens ", total_token, "cache token ", cache_token, "compute token ", total_token - cache_token, "cache ratio ", 1 - (total_token - cache_token)/ total_token)
+    print("train iters = ", args.train_iters, "nbs_each_iter" ,args.nbs_each_iter )
+    print("warm mbs token len", [len(sample) for sample in args.distributed_data[0]])
+
+def get_share_info():
+    args = get_args()
+    intra_cache_rate = []
+    inter_cache_rate = []
+    self_cache_rate = []
+    for batch_idx, mbs in enumerate(args.mbs_each_forward):
+        start_idx, end_idx = args.batch_idx_mapping_sample_idx[batch_idx]
+        intra_cache = 0
+        inter_cache = 0
+        self_cache = 0
+        for idx,dict in enumerate(args.shared_for_sample_idx[batch_idx]):
+            if(idx==0):
+                for shared_idx in dict.keys():
+                    if(shared_idx == start_idx-1):
+                        self_cache += dict[shared_idx][1] - dict[shared_idx][0]
+                    else:
+                        inter_cache += dict[shared_idx][1] - dict[shared_idx][0]
+            else:
+                for shared_idx in dict.keys():
+                    if(shared_idx >= start_idx):
+                        intra_cache += dict[shared_idx][1] - dict[shared_idx][0]
+                    else:
+                        inter_cache += dict[shared_idx][1] - dict[shared_idx][0]
+        sum_shared_prefix_len = intra_cache + inter_cache + self_cache
+        intra_cache_rate.append(intra_cache / (sum_shared_prefix_len + 1e-6))
+        inter_cache_rate.append(inter_cache / (sum_shared_prefix_len + 1e-6))
+        self_cache_rate.append(self_cache / (sum_shared_prefix_len + 1e-6))
+    if(args.rank == 0 and args.record_path is not None and args.record_prefix is not None):
+        if not os.path.exists(args.record_path):
+            os.makedirs(args.record_path, exist_ok=True)
+        with open(f"{args.record_path}/{args.record_prefix}_cache_rate_pipeline_{args.current_pipe}_rank_{torch.distributed.get_rank()}.csv", "w") as f:
+            writer = csv.writer(f)
+            writer.writerow(["intra_cache_rate", "inter_cache_rate", "self_cache_rate"])
+            for i in range(len(intra_cache_rate)):
+                writer.writerow([intra_cache_rate[i], inter_cache_rate[i], self_cache_rate[i]])
+
+    return intra_cache_rate, inter_cache_rate, self_cache_rate
 
 def pretrain(train_valid_test_dataset_provider,
              model_provider,
@@ -112,19 +415,24 @@ def pretrain(train_valid_test_dataset_provider,
     # Initalize and get arguments, timers, and Tensorboard writer.
     initialize_megatron(extra_args_provider=extra_args_provider,
                         args_defaults=args_defaults)
+    args = get_args()
+
+    balance_initialize_data()
+    # intra_cache_rate, Inter_cache_rate, self_cache_rate = get_share_info()
 
     # Adjust the startup time so it reflects the largest value.
     # This will be closer to what scheduler will see (outside of
     # image ... launches.
     global _TRAIN_START_TIME
     start_time_tensor = torch.cuda.DoubleTensor([_TRAIN_START_TIME])
+    if(args.distributed_backend == "gloo"):
+        start_time_tensor = start_time_tensor.cpu()
     torch.distributed.all_reduce(start_time_tensor,
                                  op=torch.distributed.ReduceOp.MIN)
     _TRAIN_START_TIME = start_time_tensor.item()
     print_rank_0('[TIME] time to initialize megatron (seconds): {:.3f}'.format(
         time.time() - _TRAIN_START_TIME))
 
-    args = get_args()
     timers = get_timers()
     # Model, optimizer, and learning rate.
     timers('model-and-optimizer-setup').start()
@@ -654,7 +962,7 @@ def setup_model_and_optimizer(model_provider_func):
 
 
 def train_step(forward_step_func, data_iterator,
-               model, optimizer, lr_scheduler):
+               model, optimizer, lr_scheduler,iteration):
     """Single training step."""
     args = get_args()
     timers = get_timers()
@@ -676,27 +984,37 @@ def train_step(forward_step_func, data_iterator,
                     'number of microbatches is not divisible by pipeline-parallel ' \
                     'size when using interleaved schedule'
             else:
-                forward_backward_func = forward_backward_pipelining_without_interleaving
+                if(args.simi_pipe):
+                    forward_backward_func = forward_backward_pipelining_without_interleaving_simi
+                else:
+                    forward_backward_func = forward_backward_pipelining_without_interleaving
+
         else:
-            forward_backward_func = forward_backward_pipelining_without_interleaving
+            if(args.simi_pipe):
+                forward_backward_func = forward_backward_pipelining_without_interleaving_simi
+            else:
+                forward_backward_func = forward_backward_pipelining_without_interleaving
+
     else:
         forward_backward_func = forward_backward_no_pipelining
 
+    nvtx.range_push("1F1B")
     losses_reduced = forward_backward_func(
         forward_step_func, data_iterator, model,
-        optimizer, timers, forward_only=False)
-
+        optimizer, timers, forward_only=False, iteration=iteration)
+    nvtx.range_pop()
     # Empty unused memory (From new Megatron)
     if args.empty_unused_memory_level >= 1:
         torch.cuda.empty_cache()
 
+    nvtx.range_push("All-Reduce")
     # All-reduce if needed.
     if args.DDP_impl == 'local':
         timers('backward-params-all-reduce').start()
         for model_module in model:
             model_module.allreduce_gradients()
         timers('backward-params-all-reduce').stop()
-
+    nvtx.range_pop()
     if DEBUG_GRAD:
         string = f"=================== grad info BEFORE sync [rank {torch.distributed.get_rank()}] ==================="
         with open(f"{args.log_path}{args.log_name}_debug_grad_rank_{torch.distributed.get_rank()}.log", "a+") as f:
@@ -751,7 +1069,7 @@ def train_step(forward_step_func, data_iterator,
         return loss_reduced, skipped_iter, grad_norm, num_zeros_in_grad
     return {}, skipped_iter, grad_norm, num_zeros_in_grad
 
-
+elapsed_time_per_iteration_list = []
 def training_log(loss_dict, total_loss_dict, learning_rate, iteration,
                  loss_scale, report_memory_flag, skipped_iter,
                  grad_norm, params_norm, num_zeros_in_grad, model=None):
@@ -791,11 +1109,16 @@ def training_log(loss_dict, total_loss_dict, learning_rate, iteration,
 
     # Logging.
     timers_to_log = []
-
+    timers_to_recored = []
     def add_to_logging(name):
         if name in timers.timers:
             timers_to_log.append(name)
 
+    def add_to_record(name):
+        if name in timers.timers:
+            timers_to_recored.append(name)
+    
+    add_to_logging('forward-backward')
     add_to_logging('forward-compute')
     add_to_logging('forward-recv')
     add_to_logging('forward-send')
@@ -811,6 +1134,43 @@ def training_log(loss_dict, total_loss_dict, learning_rate, iteration,
     add_to_logging('backward-embedding-all-reduce')
     add_to_logging('optimizer')
     add_to_logging('batch-generator')
+
+    #================== Record timers ==================
+    add_to_logging("reshape")
+    add_to_logging("partition")
+    add_to_logging("create_recv_placeholder")
+    add_to_logging("tensor_send_next")
+    add_to_logging("tensor_send_prev")
+    add_to_logging("tensor_recv_next")
+    add_to_logging("tensor_recv_prev")
+    #================== Record timers ==================
+
+
+
+    add_to_record('forward-compute')
+    add_to_record('forward-recv')
+    add_to_record('forward-send')
+    add_to_record('forward-send-backward-recv')
+    add_to_record('forward-send-forward-recv')
+    add_to_record('forward-backward-send-forward-backward-recv')
+    add_to_record('backward-compute')
+    add_to_record('backward-recv')
+    add_to_record('backward-send')
+    add_to_record('backward-send-forward-recv')
+    add_to_record('backward-send-backward-recv')
+    add_to_record('backward-params-all-reduce')
+    add_to_record('backward-embedding-all-reduce')
+    add_to_record('optimizer')
+    add_to_record('batch-generator')
+    add_to_record("reshape")
+    add_to_record("partition")
+    add_to_record("create_recv_placeholder")
+    add_to_record("tensor_send_next")
+    add_to_record("tensor_send_prev")
+    add_to_record("tensor_recv_next")
+    add_to_record("tensor_recv_prev")
+
+
 
     model = unwrap_model(model[0], (torchDDP, LocalDDP, Float16Module)) 
 
@@ -868,6 +1228,11 @@ def training_log(loss_dict, total_loss_dict, learning_rate, iteration,
             args.consumed_train_samples)
         log_string += ' elapsed time per iteration (ms): {:.1f} |'.format(
             elapsed_time_per_iteration * 1000.0)
+        global elapsed_time_per_iteration_list
+        elapsed_time_per_iteration_list.append(elapsed_time_per_iteration * 1000.0)
+        if(len(elapsed_time_per_iteration_list) > 1):
+            log_string += ' average elapsed time per iteration (ms): {:.1f} |'.format(
+                sum(elapsed_time_per_iteration_list[1:]) / (len(elapsed_time_per_iteration_list)-1))
         log_string += ' learning rate: {:.3E} |'.format(learning_rate)
         log_string += ' global batch size: {:5d} |'.format(batch_size)
         for key in total_loss_dict:
@@ -892,21 +1257,36 @@ def training_log(loss_dict, total_loss_dict, learning_rate, iteration,
         total_loss_dict[advanced_iters_key] = 0
         total_loss_dict[skipped_iters_key] = 0
         total_loss_dict[nan_iters_key] = 0
-        print_rank_last(log_string)
+        # print_rank_last(log_string)
+        # modify to print in all rank
+        if (args.rank == 0):
+            print(log_string, flush=True)
+
 
         if report_memory_flag and learning_rate > 0.:
             # Report memory after optimizer state has been initialized.
             report_memory('(after {} iterations)'.format(iteration))
             report_memory_flag = False
         _time_to_csv = timers.log(timers_to_log, normalizer=args.log_interval)
-
-        if iteration == (args.train_iters - 1):
+        timers.save_record_time(timers_to_recored,iteration)
+        if iteration == (args.train_iters ):
             time_to_csv = [["global_batch_size", "time"] + _time_to_csv[0], [batch_size, f"{elapsed_time_per_iteration * 1000.0:.2f}"] + _time_to_csv[1]]
+            if(os.path.exists(f"{args.log_path}csv/") == False):
+                os.makedirs(f"{args.log_path}csv/",exist_ok=True)
             with open(f"{args.log_path}csv/{args.log_name}_stage{mpu.get_pipeline_model_parallel_rank()}_rank{torch.distributed.get_rank()}.csv", mode="w", newline="") as file:
                 writer = csv.writer(file)
                 for row in time_to_csv:
                     writer.writerow(row)
-
+            # nane | mbs_idx | start_time | end_time
+        if iteration == args.train_iters :
+            _time_to_csv_record = timers.get_record_time()
+            if(args.rank == 0 and args.record_path is not None and args.record_prefix is not None):
+                if(os.path.exists(args.record_path) == False):
+                    os.makedirs(f"{args.record_path}",exist_ok=True)
+                with open(f"{args.record_path}/{args.record_prefix}_stage{mpu.get_pipeline_model_parallel_rank()}_rank{torch.distributed.get_rank()}_record_.csv", mode="w", newline="") as file:
+                    writer = csv.writer(file)
+                    for row in _time_to_csv_record:
+                        writer.writerow(row)
     return report_memory_flag, elapsed_time_per_iteration * 1000.0
 
 
@@ -927,6 +1307,7 @@ def train(forward_step_func, model, optimizer, lr_scheduler,
     """Train the model function."""
     args = get_args()
     timers = get_timers()
+    memoryer = get_memory_record()
     # Write args to tensorboard
     write_args_to_tensorboard()
 
@@ -946,13 +1327,27 @@ def train(forward_step_func, model, optimizer, lr_scheduler,
 
     while iteration < args.train_iters:
         # print(f"iteration {iteration}")
+        start_time = time.time()
+        torch.cuda.synchronize()
+        if(iteration >=args.system_warm):
+            memoryer.warm = False
+            timers.warm = False
+            torch.cuda.cudart().cudaProfilerStart()
+
         update_num_microbatches(args.consumed_train_samples)
         loss_dict, skipped_iter, grad_norm, num_zeros_in_grad = \
             train_step(forward_step_func,
                        train_data_iterator,
                        model,
                        optimizer,
-                       lr_scheduler)
+                       lr_scheduler,iteration)
+        if(iteration >=args.system_warm and args.record_path is not None and args.record_prefix is not None):
+            if not os.path.exists(args.record_path):
+                os.makedirs(args.record_path, exist_ok=True)
+            memoryer.save(f"{args.record_path}/{args.record_prefix}_memory_{iteration}_rank_{torch.distributed.get_rank()}.log")
+            # timers.save(f"{args.record_path}/{args.record_prefix}_time_{iteration}_rank_{torch.distributed.get_rank()}.time")
+            torch.cuda.cudart().cudaProfilerStop()
+        torch.cuda.synchronize()
         iteration += 1
 
         args.consumed_train_samples += args.micro_batch_size * \
@@ -1014,6 +1409,8 @@ def train(forward_step_func, model, optimizer, lr_scheduler,
             torch.distributed.barrier()
             print_datetime('exiting program at iteration {}'.format(iteration))
             sys.exit()
+        if(torch.distributed.get_rank() == 0):
+            print(f"iteration {iteration}: time = {time.time() - start_time}")
 
     return iteration
 
@@ -1169,6 +1566,8 @@ def build_train_valid_test_data_iterators(
         flags = torch.cuda.LongTensor([0, 0, 0])
 
     # Broadcast num tokens.
+    if(args.distributed_backend == "gloo"):
+        flags = flags.cpu()
     torch.distributed.broadcast(flags,
                                 mpu.get_tensor_model_parallel_src_rank(),
                                 group=mpu.get_tensor_model_parallel_group())

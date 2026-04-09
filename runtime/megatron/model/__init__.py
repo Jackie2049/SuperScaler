@@ -23,7 +23,7 @@
 
 from .fused_layer_norm import MixedFusedLayerNorm as LayerNorm
 
-from .distributed import DistributedDataParallel
+from .distributed import DistributedDataParallel,DistributedDataParallel_Profile
 from .module import Float16Module
 from .flex_gpt import FlexGPTModel
 from .flex_t5 import FlexT5Model

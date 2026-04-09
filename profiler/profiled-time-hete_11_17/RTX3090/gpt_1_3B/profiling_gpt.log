@@ -1,0 +1,6 @@
+[TIME] before profiling tp_size 1 : 2024-10-30-03-40-28
+[TIME] after profiling tp_size 1 : 2024-10-30-03-41-09
+[TIME] before profiling tp_size 2 : 2024-10-30-03-41-09
+[TIME] after profiling tp_size 2 : 2024-10-30-03-41-40
+[TIME] before profiling communication 2-gpus : 2024-10-30-03-41-40
+[TIME] after profiling communication 2-gpus : 2024-10-30-03-42-42

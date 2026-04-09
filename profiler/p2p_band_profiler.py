@@ -14,7 +14,9 @@ def run(local_rank, global_rank):
     """ Simple collective communication. """
     global result_file_name
     all_data_sizes = []
-    all_bandwidths = []
+    # all_bandwidths = []
+    all_recv_bandwidths = []
+    all_send_bandwidths = []
     warmup_times = 20
     repeat_times = 50
     torch.cuda.set_device(local_rank)
@@ -28,7 +30,7 @@ def run(local_rank, global_rank):
         if global_rank == 0:
             for i in range(warmup_times): 
                 dist.send(tensor, dst=1-global_rank)
-            time_list = []
+            send_time_list = []
             for i in range(repeat_times): 
                 torch.cuda.synchronize()
                 start = time.time()          
@@ -36,30 +38,64 @@ def run(local_rank, global_rank):
                 dist.send(tensor, dst=1-global_rank)
                 torch.cuda.synchronize()
                 end = time.time()    
-                time_list.append((end - start)*1000)    
+                send_time_list.append((end - start)*1000)    
 
-        elif global_rank == 1:
             for i in range(warmup_times): 
                 dist.recv(tensor, src=1-global_rank)
-            time_list = []
+
+            recv_time_list = []
             for i in range(repeat_times): 
                 torch.cuda.synchronize()
                 start = time.time()          
                 dist.recv(tensor, src=1-global_rank)
                 torch.cuda.synchronize()
                 end = time.time()    
-                time_list.append((end - start)*1000)    
+                recv_time_list.append((end - start)*1000)   
 
-        avg_time_result_in_ms = sum(time_list)/repeat_times
-        bandwidth_in_gb_per_second = (data_size_in_mb/1024) / (avg_time_result_in_ms/1000)
-        all_bandwidths.append(f"{bandwidth_in_gb_per_second:.2f}")
-        result_string = f'Rank {global_rank} | Time(averaged {repeat_times} times) = {avg_time_result_in_ms:.2f} ms, data_size = {data_size_in_mb:.2f} MB, bandwidth = {bandwidth_in_gb_per_second:.2f} GB/s'
+        elif global_rank == 1:
+            for i in range(warmup_times): 
+                dist.recv(tensor, src=1-global_rank)
+            recv_time_list = []
+            for i in range(repeat_times): 
+                torch.cuda.synchronize()
+                start = time.time()          
+                dist.recv(tensor, src=1-global_rank)
+                torch.cuda.synchronize()
+                end = time.time()    
+                recv_time_list.append((end - start)*1000)    
+            send_time_list = []
+            for i in range(warmup_times): 
+                dist.send(tensor, dst=1-global_rank)
+            for i in range(repeat_times): 
+                torch.cuda.synchronize()
+                start = time.time()          
+                dist.send(tensor, dst=1-global_rank)
+                torch.cuda.synchronize()
+                end = time.time()    
+                send_time_list.append((end - start)*1000)
+
+        # avg_time_result_in_ms = sum(time_list)/repeat_times
+        # bandwidth_in_gb_per_second = (data_size_in_mb/1024) / (avg_time_result_in_ms/1000)
+        # all_bandwidths.append(f"{bandwidth_in_gb_per_second:.2f}")
+        # result_string = f'Rank {global_rank} | Time(averaged {repeat_times} times) = {avg_time_result_in_ms:.2f} ms, data_size = {data_size_in_mb:.2f} MB, bandwidth = {bandwidth_in_gb_per_second:.2f} GB/s'
+        avg_send_time = sum(send_time_list)/repeat_times
+        avg_recv_time = sum(recv_time_list)/repeat_times
+        send_bandwidth = (data_size_in_mb/1024) / (avg_send_time/1000)
+        recv_bandwidth = (data_size_in_mb/1024) / (avg_recv_time/1000)
+        all_send_bandwidths.append(send_bandwidth)
+        all_recv_bandwidths.append(recv_bandwidth)
+        result_string = f'Rank {global_rank} | Send Time(averaged {repeat_times} times) = {avg_send_time:.2f} ms, Recv Time(averaged {repeat_times} times) = {avg_recv_time:.2f} ms, data_size = {data_size_in_mb:.2f} MB, Send bandwidth = {send_bandwidth:.2f} GB/s, Recv bandwidth = {recv_bandwidth:.2f} GB/s'
+        
         print(result_string)
     if global_rank == 0:
         with open(result_file_name, "a+") as f:
             f_csv = csv.writer(f)
             f_csv.writerow(all_data_sizes)
-            f_csv.writerow(all_bandwidths)
+            f_csv.writerow(all_send_bandwidths)
+            f_csv.writerow(all_recv_bandwidths)
+
+
+
 
 def init_process(local_rank, global_rank, world_size, fn, backend='nccl'):
     """ Initialize the distributed environment. """

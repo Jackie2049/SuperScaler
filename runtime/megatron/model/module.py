@@ -187,6 +187,7 @@ class RopalaModule(torch.nn.Module):
 
         self.tp_size = mpu.get_op_tp_size(op_index)
         self.dp_size = mpu.get_op_dp_size(op_index)
+        self.cp_size = mpu.get_op_cp_size(op_index)
 
         self.input_tensors_info = {}
         self.output_tensors_info = {}

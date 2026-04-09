@@ -44,6 +44,13 @@ from .initialize import get_pipeline_model_parallel_world_size, set_pipeline_mod
 from .initialize import get_virtual_pipeline_model_parallel_rank, set_virtual_pipeline_model_parallel_rank
 from .initialize import model_parallel_is_initialized
 
+from .initialize import get_context_parallel_group
+from .initialize import get_context_parallel_rank
+from .initialize import get_context_parallel_world_size
+from .initialize import get_context_parallel_global_ranks
+from .initialize import get_context_parallel_group_for_send_recv_overlap
+
+
 from .layers import ColumnParallelLinear
 from .layers import RowParallelLinear
 from .layers import VocabParallelEmbedding
@@ -76,12 +83,15 @@ from .utils import divide
 from .utils import split_tensor_along_last_dim
 
 from .initialize import initialize_model_parallel_flexpipe
+from .initialize import initialize_hete_dp
 from .initialize import get_stage_comm_recv_ranks
 from .initialize import get_stage_comm_send_ranks
 from .initialize import get_op_start_index
 from .initialize import get_op_end_index
 from .initialize import get_num_ops_list
+from .initialize import get_global_data_parallel_each_op
 
+from .initialize import get_current_ops_start_index
 from .initialize import set_virtual_pipeline_next_backward_model_rank
 from .initialize import set_virtual_pipeline_next_forward_model_rank
 from .initialize import get_virtual_pipeline_next_backward_model_rank
@@ -98,6 +108,7 @@ from .initialize import get_recv_info
 from .initialize import get_send_info
 from .initialize import get_group
 from .initialize import get_op_dp_size
+from .initialize import get_op_cp_size
 from .initialize import get_op_tp_size
 from .initialize import set_resharding_group
 from .initialize import get_resharding_group

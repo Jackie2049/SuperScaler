@@ -1,0 +1,5 @@
+Start profiling all_gather... len(data_size_list) = 0
+Start profiling all_reduce... len(data_size_list) = 0
+Start profiling reduce_scatter... len(data_size_list) = 0
+Start profiling all_to_all... len(data_size_list) = 0
+[TOTAL PROFILING TIME] 0.872516 s

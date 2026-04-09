@@ -26,7 +26,7 @@
 
 import torch
 
-from .utils import ensure_divisibility
+from .utils import ensure_divisibility ,get_nccl_options
 from megatron import get_args
 
 # Intra-layer model parallel group that the current rank belongs to.
@@ -38,6 +38,8 @@ _MODEL_PARALLEL_GROUP = None
 # Data parallel group that the current rank belongs to.
 _DATA_PARALLEL_GROUP = None
 
+_CONTEXT_PARALLEL_GROUP = None
+_CONTEXT_PARALLEL_GROUP_FOR_SEND_RECV_OVERLAP = None
 _VIRTUAL_PIPELINE_MODEL_PARALLEL_RANK = None
 _VIRTUAL_PIPELINE_MODEL_PARALLEL_WORLD_SIZE = None
 
@@ -72,6 +74,7 @@ _BWD_RECV_INFO = None
 all_groups = {}
 _TP_SIZE_PER_OP = None
 _DP_SIZE_PER_OP = None
+_CP_SIZE_PER_OP = None
 _RESHARDING_GROUP = None
 _RESHARDING_RANK = None
 _RESHARDING_DIM = None
@@ -79,6 +82,12 @@ _OP_RESHARDING_RANKS = []
 
 _TENSOR_MODEL_PARALLEL_RANKS = None
 _DATA_PARALLEL_RANKS = None
+
+_OPS_START_INDEX_LIST_EACH_PIPE = None
+_GLOBAL_DATA_PARLLEL_EACH_OP = None
+OFFSET = 0
+
+_CONTEXT_PARALLEL_GLOBAL_RANKS = None
 
 def is_unitialized():
     """Useful for code segments that may be accessed with or without mpu initialization"""
@@ -95,18 +104,22 @@ def initialize_model_parallel_flexpipe():
     num_ops_in_each_stage = args.num_ops_in_each_stage
     virtual_pipeline_model_parallel_size_ = args.virtual_pipeline_model_parallel_size
 
-    global _TP_SIZE_PER_OP, _DP_SIZE_PER_OP
+    global _TP_SIZE_PER_OP, _DP_SIZE_PER_OP, _CP_SIZE_PER_OP
     _TP_SIZE_PER_OP = []
     for i in range(len(args.model_parallel_size_of_each_op)):
         _TP_SIZE_PER_OP += args.model_parallel_size_of_each_op[i]
+        # print(f"i = {i}, len( args.model_parallel_size_of_each_op[i])={len( args.model_parallel_size_of_each_op[i])}")
     _DP_SIZE_PER_OP = [] 
     for i in range(len(args.data_parallel_size_of_each_op)):
         _DP_SIZE_PER_OP += args.data_parallel_size_of_each_op[i]
+        # print(f"i = {i}, len( args.data_parallel_size_of_each_op[i])={len( args.data_parallel_size_of_each_op[i])}")
+    
+    _CP_SIZE_PER_OP = []
+    for i in range(len(args.context_parallel_size_of_each_op)):
+        _CP_SIZE_PER_OP += args.context_parallel_size_of_each_op[i]
+        # print(f"i = {i}, len( args.context_parallel_size_of_each_op[i])={len( args.context_parallel_size_of_each_op[i])}")
 
-    input_mp_size_of_each_stage = []
-    output_mp_size_of_each_stage = []
-    input_dp_size_of_each_stage = []
-    output_dp_size_of_each_stage = []    
+    nccl_comm_cfgs = {}
 
     if torch.distributed.get_rank() == 0:
         print('> initializing FlexPipe...')
@@ -115,6 +128,9 @@ def initialize_model_parallel_flexpipe():
     world_size = torch.distributed.get_world_size()
     rank = torch.distributed.get_rank()
 
+    global  OFFSET
+    OFFSET = args.offset
+    
     global _VIRTUAL_PIPELINE_MODEL_PARALLEL_RANK
     global _VIRTUAL_PIPELINE_MODEL_PARALLEL_WORLD_SIZE
     _VIRTUAL_PIPELINE_MODEL_PARALLEL_RANK = 0
@@ -125,7 +141,7 @@ def initialize_model_parallel_flexpipe():
 
     global _OPS_START_INDEX_LIST
     global _OPS_END_INDEX_LIST
-    start_index = 0
+    start_index =  0
     start_index_list = []
     end_index_list = []
     for i in range(len(_NUM_OPS_IN_EACH_STAGE_LIST)):
@@ -139,28 +155,76 @@ def initialize_model_parallel_flexpipe():
     pipeline_model_parallel_size = len(_NUM_OPS_IN_EACH_STAGE_LIST)
     _MPU_PIPELINE_MODEL_PARALLEL_WORLD_SIZE = pipeline_model_parallel_size
 
-    global _DATA_PARALLEL_GROUP, _DATA_PARALLEL_RANKS
+    global _DATA_PARALLEL_GROUP, _DATA_PARALLEL_RANKS, _DATA_PARALLEL_GROUP_WITH_CP, _DATA_PARALLEL_RANKS_WITH_CP
     assert _DATA_PARALLEL_GROUP is None, \
         'data parallel group is already initialized'    
 
     _DATA_PARALLEL_GROUP = []
     _DATA_PARALLEL_RANKS = []
+    _DATA_PARALLEL_GROUP_WITH_CP = []
+    _DATA_PARALLEL_RANKS_WITH_CP = []
+    all_data_parallel_group_ranks_with_cp = []
+
     for i in range(pipeline_model_parallel_size):
-        start_rank = 0
+        start_rank = OFFSET
         for ii in range(0, i):
+            # print("i = ", i, "ii = ", ii,"len(_TP_SIZE_PER_OP) = ", len(_TP_SIZE_PER_OP), "len(_DP_SIZE_PER_OP) = ", len(_DP_SIZE_PER_OP))
             STAGE_TP_SIZE = _TP_SIZE_PER_OP[_OPS_START_INDEX_LIST[ii]]
             STAGE_DP_SIZE = _DP_SIZE_PER_OP[_OPS_START_INDEX_LIST[ii]]
-            start_rank += STAGE_TP_SIZE * STAGE_DP_SIZE
-        end_rank = start_rank + _TP_SIZE_PER_OP[_OPS_START_INDEX_LIST[i]] * _DP_SIZE_PER_OP[_OPS_START_INDEX_LIST[i]]
+            STAGE_CP_SIZE = _CP_SIZE_PER_OP[_OPS_START_INDEX_LIST[ii]]
+            start_rank += STAGE_TP_SIZE * STAGE_DP_SIZE * STAGE_CP_SIZE
+        end_rank = start_rank + _TP_SIZE_PER_OP[_OPS_START_INDEX_LIST[i]] * _DP_SIZE_PER_OP[_OPS_START_INDEX_LIST[i]] * _CP_SIZE_PER_OP[_OPS_START_INDEX_LIST[i]]
         for op_index in range(_OPS_START_INDEX_LIST[i], _OPS_END_INDEX_LIST[i]):
             OP_TP_SIZE = _TP_SIZE_PER_OP[op_index]
             OP_DP_SIZE = _DP_SIZE_PER_OP[op_index]
-            for j in range(OP_TP_SIZE):
-                ranks = range(start_rank + j, end_rank, OP_TP_SIZE)
+            OP_CP_SIZE = _CP_SIZE_PER_OP[op_index]
+            for j in range(OP_TP_SIZE*OP_CP_SIZE):
+                ranks = range(start_rank + j, end_rank, OP_TP_SIZE*OP_CP_SIZE)
                 group = get_group(ranks)
                 if rank in ranks:
-                    _DATA_PARALLEL_GROUP.append(group)
+                    _DATA_PARALLEL_GROUP.append(group) #TODO是否要加上cp
                     _DATA_PARALLEL_RANKS.append(ranks)
+            for j in range(OP_TP_SIZE):
+                ranks_with_cp = range(start_rank + j , end_rank,  OP_CP_SIZE)
+                all_data_parallel_group_ranks_with_cp.append(list(ranks_with_cp))
+                group_with_cp = get_group(ranks_with_cp)
+                if rank in ranks_with_cp:
+                    _DATA_PARALLEL_GROUP_WITH_CP.append(group_with_cp)
+                    _DATA_PARALLEL_RANKS_WITH_CP.append(ranks_with_cp)
+    # print("rank",rank,"_DATA_PARALLEL_RANKS",_DATA_PARALLEL_RANKS)
+
+
+    global _CONTEXT_PARALLEL_GROUP , _CONTEXT_PARALLEL_RANKS ,_CONTEXT_PARALLEL_GROUP_FOR_SEND_RECV_OVERLAP ,_CONTEXT_PARALLEL_GLOBAL_RANKS
+    _CONTEXT_PARALLEL_GROUP = []
+    _CONTEXT_PARALLEL_RANKS = []
+    _CONTEXT_PARALLEL_GROUP_FOR_SEND_RECV_OVERLAP = []
+    for i in range(pipeline_model_parallel_size):
+        start_rank = OFFSET
+        for ii in range(i):
+            STAGE_TP_SIZE = _TP_SIZE_PER_OP[_OPS_START_INDEX_LIST[ii]]
+            STAGE_DP_SIZE = _DP_SIZE_PER_OP[_OPS_START_INDEX_LIST[ii]]
+            STAGE_CP_SIZE = _CP_SIZE_PER_OP[_OPS_START_INDEX_LIST[ii]]
+            start_rank += STAGE_TP_SIZE * STAGE_DP_SIZE * STAGE_CP_SIZE
+        for op_index in range(_OPS_START_INDEX_LIST[i], _OPS_END_INDEX_LIST[i]):
+            OP_TP_SIZE = _TP_SIZE_PER_OP[op_index]
+            OP_DP_SIZE = _DP_SIZE_PER_OP[op_index]
+            OP_CP_SIZE = _CP_SIZE_PER_OP[op_index]
+            for j in range(OP_DP_SIZE):
+                # ranks = range(start_rank + j * OP_TP_SIZE * OP_CP_SIZE, start_rank + (j+1) * OP_TP_SIZE * OP_CP_SIZE, OP_TP_SIZE)
+                start = start_rank + j * OP_TP_SIZE * OP_CP_SIZE
+                end = start_rank + (j+1) * OP_TP_SIZE * OP_CP_SIZE
+                for k in range(OP_TP_SIZE):
+                    ranks = range(start + k, end, OP_TP_SIZE)
+                    group = get_group(ranks)
+                    group_send_recv_overlap = torch.distributed.new_group(
+                    # ranks,use_local_synchronization=True
+                    )
+                    if rank in ranks:
+                        _CONTEXT_PARALLEL_GROUP.append(group)
+                        _CONTEXT_PARALLEL_RANKS.append(ranks)
+                        _CONTEXT_PARALLEL_GROUP_FOR_SEND_RECV_OVERLAP = group_send_recv_overlap
+                        _CONTEXT_PARALLEL_GLOBAL_RANKS = ranks
+
 
     # Build the tensor model-parallel groups.
     global _TENSOR_MODEL_PARALLEL_GROUP, _TENSOR_MODEL_PARALLEL_RANKS
@@ -169,28 +233,31 @@ def initialize_model_parallel_flexpipe():
     _TENSOR_MODEL_PARALLEL_GROUP = []
     _TENSOR_MODEL_PARALLEL_RANKS = []
     for i in range(pipeline_model_parallel_size):
-        start_rank = 0
+        start_rank = OFFSET
         for ii in range(i):
             STAGE_TP_SIZE = _TP_SIZE_PER_OP[_OPS_START_INDEX_LIST[ii]]
             STAGE_DP_SIZE = _DP_SIZE_PER_OP[_OPS_START_INDEX_LIST[ii]]
-            start_rank += STAGE_TP_SIZE * STAGE_DP_SIZE
+            STAGE_CP_SIZE = _CP_SIZE_PER_OP[_OPS_START_INDEX_LIST[ii]]
+            start_rank += STAGE_TP_SIZE * STAGE_DP_SIZE * STAGE_CP_SIZE
         for op_index in range(_OPS_START_INDEX_LIST[i], _OPS_END_INDEX_LIST[i]):
             OP_TP_SIZE = _TP_SIZE_PER_OP[op_index]
             OP_DP_SIZE = _DP_SIZE_PER_OP[op_index]
-            for j in range(OP_DP_SIZE):
+            OP_CP_SIZE = _CP_SIZE_PER_OP[op_index]
+            for j in range(OP_DP_SIZE * OP_CP_SIZE):
                 ranks = range(start_rank + j * OP_TP_SIZE, start_rank + (j+1) * OP_TP_SIZE)
                 group = get_group(ranks)
                 if rank in ranks:
                     _TENSOR_MODEL_PARALLEL_GROUP.append(group)
                     _TENSOR_MODEL_PARALLEL_RANKS.append(ranks)
-
+        
     global _MPU_PIPELINE_MODEL_PARALLEL_RANK
     ranks_in_each_pipe_stage = []
-    start_rank = 0
+    start_rank = OFFSET
     for i in range(pipeline_model_parallel_size):
         STAGE_TP_SIZE = _TP_SIZE_PER_OP[_OPS_START_INDEX_LIST[i]]
         STAGE_DP_SIZE = _DP_SIZE_PER_OP[_OPS_START_INDEX_LIST[i]]
-        end_rank = start_rank + STAGE_TP_SIZE * STAGE_DP_SIZE  
+        STAGE_CP_SIZE = _CP_SIZE_PER_OP[_OPS_START_INDEX_LIST[i]]
+        end_rank = start_rank + STAGE_TP_SIZE * STAGE_DP_SIZE  * STAGE_CP_SIZE
         ranks = [j for j in range(start_rank, end_rank)]
         if rank in ranks:
             _MPU_PIPELINE_MODEL_PARALLEL_RANK = i
@@ -201,7 +268,7 @@ def initialize_model_parallel_flexpipe():
     child_ranks = [[] for _ in range(world_size)]
     parent_ranks = [[] for _ in range(world_size)]
 
-    stage_start_rank = 0
+    stage_start_rank = OFFSET
     for i in range(pipeline_model_parallel_size):
         if i != (pipeline_model_parallel_size -1):
             next_i = i + 1
@@ -209,16 +276,20 @@ def initialize_model_parallel_flexpipe():
             next_i = 0    
         tp_size = _TP_SIZE_PER_OP[_OPS_END_INDEX_LIST[i]-1]
         dp_size = _DP_SIZE_PER_OP[_OPS_END_INDEX_LIST[i]-1]
+        cp_size = _CP_SIZE_PER_OP[_OPS_END_INDEX_LIST[i]-1]
         tp_size_next = _TP_SIZE_PER_OP[_OPS_START_INDEX_LIST[next_i]]
         dp_size_next = _DP_SIZE_PER_OP[_OPS_START_INDEX_LIST[next_i]]
+        cp_size_next = _CP_SIZE_PER_OP[_OPS_START_INDEX_LIST[next_i]]
 
         for j in range(len(ranks_in_each_pipe_stage[i])):
             current_rank = ranks_in_each_pipe_stage[i][j]
-            dp_id = j // tp_size
+            dp_id = j // tp_size // cp_size
+            cp_id = (j // tp_size) % cp_size
             tp_id = j % tp_size
 
             next_dp_id = [dp_id]
             next_tp_id = [tp_id]
+            next_cp_id = [cp_id]
 
             if tp_size_next > tp_size:
                 ensure_divisibility(tp_size_next, tp_size)
@@ -236,15 +307,27 @@ def initialize_model_parallel_flexpipe():
                 ensure_divisibility(dp_size, dp_size_next)
                 ratio = dp_size // dp_size_next
                 next_dp_id = [dp_id // ratio]           
-
+            if cp_size_next > cp_size:
+                ensure_divisibility(cp_size_next, cp_size)
+                ratio = cp_size_next // cp_size
+                next_cp_id = range(cp_id * ratio, (cp_id + 1)*ratio)
+            if cp_size_next < cp_size:
+                ensure_divisibility(cp_size, cp_size_next)
+                ratio = cp_size // cp_size_next
+                next_cp_id = [cp_id // ratio]
+                
             child_rank_list = []
             if next_i != 0:
                 next_stage_start_index = stage_start_rank + len(ranks_in_each_pipe_stage[i])
             else:
                 next_stage_start_index = 0
+            # for _dp_id in next_dp_id:
+            #     for _tp_id in next_tp_id:
+            #         child_rank_list.append(next_stage_start_index + _dp_id * tp_size_next + _tp_id)
             for _dp_id in next_dp_id:
-                for _tp_id in next_tp_id:
-                    child_rank_list.append(next_stage_start_index + _dp_id * tp_size_next + _tp_id)
+                for _cp_id in next_cp_id:
+                    for _tp_id in next_tp_id:
+                        child_rank_list.append(next_stage_start_index + _dp_id * tp_size_next * cp_size_next + _cp_id * tp_size_next + _tp_id)
             child_ranks[current_rank] = child_rank_list
         
         stage_start_rank += len(ranks_in_each_pipe_stage[i])
@@ -281,18 +364,206 @@ def initialize_model_parallel_flexpipe():
 
     if world_size >= 4:
         for i in range(0, world_size, 4):
-            ranks = range(i, i+4)
+            ranks = range(i, min(i+4,world_size-1))
             get_group(ranks)    
 
-    print(f'[DEBUG]|rank {torch.distributed.get_rank()}| \
+
+    print(f'[DEBUG]|rank {rank}| \
     pipeline_rank= {get_pipeline_model_parallel_rank()} | \
     tp_size= {get_tensor_model_parallel_world_size()} | \
     tp_rank={get_tensor_model_parallel_rank()} | \
     tp_src_rank={get_tensor_model_parallel_src_rank()} | \
+    cp_size= {get_context_parallel_world_size()} | \
+    cp_rank={list(_CONTEXT_PARALLEL_RANKS[0])} \
     dp_size= {get_data_parallel_world_size()} | \
+    dp_rank={list(_DATA_PARALLEL_RANKS[0])} | \
     parent ranks={get_stage_comm_recv_ranks()} | \
     child ranks = {get_stage_comm_send_ranks()} | \
-    args.micro_batch_size = {args.micro_batch_size}\n')
+    args.micro_batch_size = {args.micro_batch_size} | \
+    \n')
+
+def initialize_hete_dp(args):
+    global _OPS_START_INDEX_LIST_EACH_PIPE   
+    _OPS_START_INDEX_LIST_EACH_PIPE = [[] for _ in range( args.pipe_num )]     
+    _TENSOR_MODEL_PARALLEL_GROUP_EACH_RANK = [[] for _ in range(args.world_size)]
+    set_current_rank_pipe_idx(args.rank_to_pipe[args.rank])
+    set_current_rank_stage_idx(args.rank_to_stage[args.rank])
+    for pipe_idx in range( args.pipe_num ):
+        num_ops_in_each_stage = args.num_ops_in_each_stage_each_pipe[pipe_idx] # assume [2, 2, 2]
+        tp_size_per_op = []
+        dp_size_per_op = []
+        cp_size_per_op = []
+        for i in range(len(args.model_parallel_size_of_each_op_each_pipe[pipe_idx])):# assume [[2, 2], [2, 2], [2, 2]]
+            tp_size_per_op += args.model_parallel_size_of_each_op_each_pipe[pipe_idx][i]
+
+
+        for i in range(len(args.data_parallel_size_of_each_op_each_pipe[pipe_idx] )): # assume [[2, 2], [2, 2], [2, 2]]
+            dp_size_per_op += args.data_parallel_size_of_each_op_each_pipe[pipe_idx] [i]
+
+        for i in range(len(args.context_parallel_size_of_each_op_each_pipe[pipe_idx] )): # assume [[2, 2], [2, 2], [2, 2]]
+            cp_size_per_op += args.context_parallel_size_of_each_op_each_pipe[pipe_idx] [i]
+
+
+        num_ops_in_each_stage_list = list(map(int, num_ops_in_each_stage))
+
+        ops_start_index_list = []
+        ops_end_index_list = []
+        
+        start_index = 0
+        start_index_list = []
+        end_index_list = []
+        for i in range(len(num_ops_in_each_stage_list)):
+            start_index_list.append(start_index)
+            start_index += num_ops_in_each_stage_list[i]
+            end_index_list.append(start_index)
+        ops_start_index_list = start_index_list
+        _OPS_START_INDEX_LIST_EACH_PIPE[pipe_idx] = start_index_list 
+        ops_end_index_list = end_index_list
+
+        pipeline_model_parallel_size = len(num_ops_in_each_stage_list)
+
+
+        # print(f"_TENSOR_MODEL_PARALLEL_GROUP_EACH_RANK {_TENSOR_MODEL_PARALLEL_GROUP_EACH_RANK}")
+        for i in range(pipeline_model_parallel_size):
+            start_rank = args.offset_list_each_pipe[pipe_idx]
+            for ii in range(i):
+                STAGE_TP_SIZE = tp_size_per_op[ops_start_index_list[ii]]
+                STAGE_DP_SIZE = dp_size_per_op[ops_start_index_list[ii]]
+                STAGE_CP_SIZE = cp_size_per_op[ops_start_index_list[ii]]
+                start_rank += STAGE_TP_SIZE * STAGE_DP_SIZE * STAGE_CP_SIZE
+            for op_index in range(ops_start_index_list[i], ops_end_index_list[i]):
+                OP_TP_SIZE = tp_size_per_op[op_index]
+                OP_DP_SIZE = dp_size_per_op[op_index]
+                OP_CP_SIZE = cp_size_per_op[op_index]
+                for j in range(OP_DP_SIZE * OP_CP_SIZE):
+                    ranks = range(start_rank + j * OP_TP_SIZE, start_rank + (j+1) * OP_TP_SIZE)
+                    for rank in range(args.world_size):
+                        if rank in ranks:
+                            _TENSOR_MODEL_PARALLEL_GROUP_EACH_RANK[rank].append(list(ranks))
+
+                # _TENSOR_MODEL_PARALLEL_GROUP_PIPE[pipe_idx].append(list(ranks))
+
+    _TENSOR_MODEL_PARALLEL_GROUP_EACH_OP= [[] for _ in range(args.num_op)]
+    for rank in range(args.world_size):
+        rank_tensor_model_parallel_group = _TENSOR_MODEL_PARALLEL_GROUP_EACH_RANK[rank]
+        rank_pipe_idx = args.rank_to_pipe[rank]
+        rank_stage_idx = args.rank_to_stage[rank]
+        start_op_index = _OPS_START_INDEX_LIST_EACH_PIPE[rank_pipe_idx][rank_stage_idx]
+        for i in range(len(rank_tensor_model_parallel_group)):
+            if(rank_tensor_model_parallel_group[i] not in _TENSOR_MODEL_PARALLEL_GROUP_EACH_OP[start_op_index + i]):
+                _TENSOR_MODEL_PARALLEL_GROUP_EACH_OP[start_op_index + i].append(rank_tensor_model_parallel_group[i])
+        # set_ops_start_index_each_pipe(_OPS_START_INDEX_LIST_EACH_PIPE)
+    # print(f"_TENSOR_MODEL_PARALLEL_GROUP_EACH_OP {_TENSOR_MODEL_PARALLEL_GROUP_EACH_OP}")
+
+    all_reduce_group = []
+    idx = 0
+    for input in _TENSOR_MODEL_PARALLEL_GROUP_EACH_OP:
+        result_dict = create_all_reduce_group_each_op(input)
+        all_reduce_group.append(result_dict)
+        # if(args.rank == 0):
+            # print(f"{idx} all_reduce_group {result_dict}")
+        idx += 1
+    set_global_data_parallel_each_op(all_reduce_group)
+    # if(args.rank == 0):
+        # print(f"all_reduce_group {all_reduce_group}")
+
+
+    
+def create_all_reduce_group_each_op(array):
+    def contains(list,i):
+        for j in list:
+            if(j==i):
+                return True
+
+        return False
+
+    max_len=0
+
+    for i in array:
+        max_len= len(i) if len(i) > max_len else max_len
+
+    array_=[]
+    for i in array:
+        it=int(max_len/len(i))
+        list = []
+        for j in i:
+            for k in range(it):
+                list.append(j)
+        array_.append(list)
+
+    dp_chain_array=[]
+    for i in range(len(array_[0])):
+        _=[]
+        for j in range(len(array_)):
+            _.append(array_[j][i])
+
+        dp_chain_array.append(_)
+    # print(dp_chain_array)
+
+    max_num=0
+    for i in array:
+        for j in i:
+            max_num=max_num if max_num >j else j
+
+    result=[]
+    for i in range(max_num+1):
+        result.append([])
+
+    for num in range(max_num+1):
+        for i in dp_chain_array:
+            if(contains(i,num)):
+                result[num].append(i)
+
+
+    result_dict = {i: result[i] for i in range(len(result)) if result[i] }
+
+    return result_dict
+
+
+def set_current_rank_pipe_idx(pipe_idx):
+    global _CURRENT_RANK_PIPE_IDX
+    _CURRENT_RANK_PIPE_IDX = pipe_idx
+
+def get_current_rank_pipe_idx():
+    global _CURRENT_RANK_PIPE_IDX
+    return _CURRENT_RANK_PIPE_IDX
+
+def set_current_rank_stage_idx(stage_idx):
+    global _CURRENT_RANK_STAGE_IDX
+    _CURRENT_RANK_STAGE_IDX = stage_idx
+
+
+def get_current_rank_stage_idx():
+    global _CURRENT_RANK_STAGE_IDX
+    return _CURRENT_RANK_STAGE_IDX
+
+
+def get_current_ops_start_index():
+    return _OPS_START_INDEX_LIST_EACH_PIPE[get_current_rank_pipe_idx()][get_current_rank_stage_idx()]
+
+def set_ops_start_index_each_pipe(rank_list):
+    global _OPS_START_INDEX_LIST_EACH_PIPE
+    _OPS_START_INDEX_LIST_EACH_PIPE = rank_list
+
+def get_ops_start_index_each_pipe():
+    global _OPS_START_INDEX_LIST_EACH_PIPE
+    assert _OPS_START_INDEX_LIST_EACH_PIPE is not None, \
+    'ops_start_index_each_op  is not initialized'
+    return _OPS_START_INDEX_LIST_EACH_PIPE
+
+
+def set_global_data_parallel_each_op(ranks_list):
+    """Set tensor model parallel rank."""
+    global _GLOBAL_DATA_PARLLEL_EACH_OP
+    _GLOBAL_DATA_PARLLEL_EACH_OP = ranks_list
+
+def get_global_data_parallel_each_op():
+    """Set tensor model parallel rank."""
+    global _GLOBAL_DATA_PARLLEL_EACH_OP
+    assert _GLOBAL_DATA_PARLLEL_EACH_OP is not None, \
+    'global_data_parallel_each_op is not initialized'
+    return _GLOBAL_DATA_PARLLEL_EACH_OP
+ 
 
 def model_parallel_is_initialized():
     """Check if model and data parallel groups are initialized."""
@@ -333,6 +604,15 @@ def get_data_parallel_group(op_index=None):
     if op_index is None:
         op_index = _OPS_START_INDEX_LIST[get_pipeline_model_parallel_rank()]
     return get_data_parallel_group_via_op_index(op_index)    
+
+def get_context_parallel_group(op_index=None):
+    """Get the context parallel group the caller rank belongs to."""
+    assert _CONTEXT_PARALLEL_GROUP is not None, \
+        'context parallel group is not initialized'
+    args = get_args()
+    if op_index is None:
+        op_index = _OPS_START_INDEX_LIST[get_pipeline_model_parallel_rank()]
+    return get_context_parallel_group_via_op_index(op_index)
 
 def set_tensor_model_parallel_world_size(world_size):
     """Set the tensor model parallel size"""
@@ -425,9 +705,17 @@ def get_data_parallel_world_size():
     """Return world size for the data parallel group."""
     return torch.distributed.get_world_size(group=get_data_parallel_group())
 
+def get_context_parallel_world_size():
+    """Return world size for the context parallel group."""
+    return torch.distributed.get_world_size(group=get_context_parallel_group())
+
 def get_data_parallel_rank():
     """Return my rank for the data parallel group."""
     return torch.distributed.get_rank(group=get_data_parallel_group())
+
+def get_context_parallel_rank():
+    """Return my rank for the context parallel group."""
+    return torch.distributed.get_rank(group=get_context_parallel_group())
 
 def destroy_model_parallel():
     """Set the groups to none."""
@@ -567,6 +855,10 @@ def get_op_dp_size(op_index):
     assert op_index < len(_DP_SIZE_PER_OP), f"op index {op_index} out of range({len(_DP_SIZE_PER_OP)})."
     return _DP_SIZE_PER_OP[op_index]
 
+def get_op_cp_size(op_index):
+    assert op_index < len(_CP_SIZE_PER_OP), f"op index {op_index} out of range({len(_CP_SIZE_PER_OP)})."
+    return _CP_SIZE_PER_OP[op_index]
+
 def set_resharding_group(devices):
     global _RESHARDING_GROUP
     _RESHARDING_GROUP = devices 
@@ -608,6 +900,13 @@ def get_tensor_model_parallel_group_via_op_index(op_index):
     start_op_index = _OPS_START_INDEX_LIST[pp_stage]    
     return _TENSOR_MODEL_PARALLEL_GROUP[op_index - start_op_index]
 
+def get_context_parallel_group_via_op_index(op_index):
+    assert _CONTEXT_PARALLEL_GROUP is not None, \
+        'context parallel group is not initialized'
+    pp_stage = get_pipeline_model_parallel_rank()
+    start_op_index = _OPS_START_INDEX_LIST[pp_stage]    
+    return _CONTEXT_PARALLEL_GROUP[op_index - start_op_index]
+
 def set_op_resharding_ranks(op_index, ranks):
     _OP_RESHARDING_RANKS[op_index] = ranks 
 
@@ -627,3 +926,20 @@ def get_data_parallel_ranks_via_op_index(op_index):
     pp_stage = get_pipeline_model_parallel_rank()
     start_op_index = _OPS_START_INDEX_LIST[pp_stage]    
     return _DATA_PARALLEL_RANKS[op_index - start_op_index]        
+
+def get_context_parallel_global_ranks(check_initialized=True):
+    """Get all global ranks of the context parallel group that the caller rank belongs to."""
+    if check_initialized:
+        assert (
+            _CONTEXT_PARALLEL_GLOBAL_RANKS is not None
+        ), 'context parallel group is not initialized'
+    return _CONTEXT_PARALLEL_GLOBAL_RANKS
+
+def get_context_parallel_group_for_send_recv_overlap(check_initialized=True):
+    """Get the context parallel group for send-recv overlap the caller rank belongs to."""
+    if check_initialized:
+        assert (
+            _CONTEXT_PARALLEL_GROUP_FOR_SEND_RECV_OVERLAP is not None
+        ), 'context parallel group for send-recv overlap is not initialized'
+    return _CONTEXT_PARALLEL_GROUP_FOR_SEND_RECV_OVERLAP
+

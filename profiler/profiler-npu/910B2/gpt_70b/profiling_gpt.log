@@ -1,0 +1,10 @@
+[TIME] after profiling tp_size 1 : 2024-12-25-19-50-10
+[TIME] after profiling tp_size 2 : 2024-12-25-19-55-13
+[TIME] after profiling tp_size 4 : 2024-12-25-20-00-27
+[TIME] after profiling tp_size 8 : 2024-12-25-20-07-10
+[TIME] after profiling communication 2-gpus : 2024-12-25-20-07-39
+[TIME] after profiling communication 4-gpus : 2024-12-25-20-08-06
+[TIME] after profiling communication 8-gpus : 2024-12-25-20-08-35
+[TIME] after profiling communication 2-gpus : 2024-12-25-20-36-44
+[TIME] after profiling communication 4-gpus : 2024-12-25-20-56-43
+[TIME] after profiling communication 8-gpus : 2024-12-25-21-35-22

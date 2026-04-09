@@ -33,10 +33,12 @@ def _reduce(input_):
     # Bypass the function if we are using only 1 GPU.
     if get_tensor_model_parallel_world_size()==1:
         return input_
-
+    if (torch.distributed.get_backend(get_tensor_model_parallel_group())=="gloo"):
+        input_ = input_.cpu()
     # All-reduce.
     torch.distributed.all_reduce(input_, group=get_tensor_model_parallel_group())
-
+    if (torch.distributed.get_backend(get_tensor_model_parallel_group())=="gloo"):
+        input_ = input_.cuda()
     return input_
 
 

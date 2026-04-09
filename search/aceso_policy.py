@@ -21,6 +21,9 @@ def get_hit_resources():
     return NUM_CASES_HIT
 
 def get_target_stage(config, metric=None, other_info="", adaptive_flag=False):
+    '''
+    先决定要优化的metric，然后根据metric来决定要优化的stage
+    '''
     global config_target_visited
     if not adaptive_flag and num_visited(config_target_visited, hash_str=config_details(config, get_string=True) + other_info) >= config.num_stages:
         return None
@@ -33,6 +36,7 @@ def get_target_stage(config, metric=None, other_info="", adaptive_flag=False):
     target_stage = None
     max_value = 0
     for i in range(config.num_stages):
+        # 如果是adaptive_flag，那么只有当这个stage没有被访问过时才会被选中 而且这个stage的value要大于max_value
         if values[i] > max_value and (adaptive_flag or not is_visited(config_target_visited, hash_str=config_details(config, get_string=True) + other_info, target=i)):
             target_stage = i
             max_value = values[i]
@@ -110,25 +114,25 @@ def get_actions_with_policy(config, bottleneck, action_resource_table, adaptive_
 
     actions, turn_back_actions = [], []
     stage_type = ""
-
+    # If memory is the bottleneck, we need to consider the memory limit.
     if max(config.memory_list) > args.memory_limit:
         _actions = get_actions_by_filters(action_resource_table, memory_choice=["-"])
         actions.append(_actions)    
         stage_type = "OOM"
-    else:
-        comp_time = config.breakdown_ideal_time_per_gpu[bottleneck]
-        avg_comp_time = sum(config.breakdown_ideal_time_per_gpu)/config.num_stages
-        if comp_time > 0:
+    else:# If memory is not the bottleneck, we can consider the time, comm, and memory.
+        comp_time = config.breakdown_ideal_time_per_gpu[bottleneck] # ideal time for the bottleneck stage
+        avg_comp_time = sum(config.breakdown_ideal_time_per_gpu)/config.num_stages # average ideal time per stage
+        if comp_time > 0: # if the ideal time is greater than 0 then calculate the ratio
             comp_time_ratio = config.breakdown_ideal_time_per_gpu[bottleneck] / sum(config.breakdown_ideal_time_per_gpu)
         else:
             comp_time_ratio = 0
-        eff_loss_time = config.breakdown_eff_loss_time_per_gpu[bottleneck]
+        eff_loss_time = config.breakdown_eff_loss_time_per_gpu[bottleneck]# eff_loss time for the bottleneck stage
         avg_eff_loss_time = sum(config.breakdown_eff_loss_time_per_gpu)/config.num_stages
         if eff_loss_time > 0:
             eff_loss_time_ratio = config.breakdown_eff_loss_time_per_gpu[bottleneck] / sum(config.breakdown_eff_loss_time_per_gpu)
         else:
             eff_loss_time_ratio = 0
-        recomp_time = config.breakdown_recomp_time_per_gpu[bottleneck]
+        recomp_time = config.breakdown_recomp_time_per_gpu[bottleneck]# recomp time for the bottleneck stage
         avg_recomp_time = sum(config.breakdown_recomp_time_per_gpu)/config.num_stages
         if recomp_time > 0:
             recomp_time_ratio = config.breakdown_recomp_time_per_gpu[bottleneck] / sum(config.breakdown_recomp_time_per_gpu)
@@ -138,13 +142,13 @@ def get_actions_with_policy(config, bottleneck, action_resource_table, adaptive_
         index = 0
         visited_actions = []
         while index < 3:
-            ## - comp_time
+            ## - comp_time 如果ideal_time是最大的，那么就考虑减少ideal_time
             if comp_time_ratio == max(tmp_list):
-                if eff_loss_time > avg_eff_loss_time:
+                if eff_loss_time > avg_eff_loss_time:# '-' ,'0'表示减少通信或者不变
                     comm_choice = ["-", "0"]
                 else:
                     comm_choice = ["+", "-", "0"]
-                if recomp_time > 0: 
+                if recomp_time > 0: # 如果recomp_time大于0，那么就考虑减少recomp_time
                     memory_choice = ["-", "0"]
                 else:
                     memory_choice = ["+", "-", "0"]
@@ -159,7 +163,7 @@ def get_actions_with_policy(config, bottleneck, action_resource_table, adaptive_
                 tmp_list.remove(comp_time_ratio)
                 if index == 0:
                     NUM_CASES_HIT[0] += 1
-            ## - comm_time
+            ## - comm_time # 如果eff_loss_time是最大的，那么就考虑减少eff_loss_time
             elif eff_loss_time_ratio == max(tmp_list):
                 if comp_time > avg_comp_time:
                     time_choice = ["-", "0"]

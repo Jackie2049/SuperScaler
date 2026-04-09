@@ -1,7 +1,7 @@
 #!/bin/bash
 ROOT_PATH=$(pwd)
 exp_setting=$1
-
+RAY_ADDRESS = "localhost:6379"
 if [ "$exp_setting" == "small" ]; then
   log_dir="logs"
 elif [ "$exp_setting" == "large" ]; then

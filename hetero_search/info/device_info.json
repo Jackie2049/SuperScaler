@@ -1,0 +1,46 @@
+{
+
+    "910B2":
+    {
+        "memory": 64000,
+        "intra_bandwidth": 20,
+        "TFLOPS":376
+    },
+    "910B3":
+    {
+        "memory": 64000,
+        "intra_bandwidth": 20,
+        "TFLOPS":313
+    },
+    "910B4":
+    {
+        "memory": 32000,
+        "intra_bandwidth": 20,
+        "TFLOPS":280
+
+    },
+    "910A":
+    {
+        "memory": 32000,
+        "intra_bandwidth": 20,
+        "TFLOPS":262
+    },
+    "910B2_1":
+    {
+        "memory": 48000,
+        "intra_bandwidth": 20,
+        "TFLOPS":376
+    },
+    "910B2_2":
+    {
+        "memory": 40000,
+        "intra_bandwidth": 20,
+        "TFLOPS":376
+    },
+    "910B2_3":
+    {
+        "memory":32000,
+        "intra_bandwidth": 20,
+        "TFLOPS":376
+    }
+}

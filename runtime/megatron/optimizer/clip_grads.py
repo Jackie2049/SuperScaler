@@ -16,8 +16,8 @@
 """Gradient clipping."""
 
 import torch
-from torch._six import inf
-
+import math
+inf = math.inf
 from apex.multi_tensor_apply import multi_tensor_applier
 import amp_C
 
@@ -103,9 +103,13 @@ def clip_grad_norm_fp32(parameters, max_norm, norm_type=2):
                 total_norm += grad_norm ** norm_type
 
         # Sum across all model-parallel GPUs.
+        if(torch.distributed.get_backend(mpu.get_model_parallel_group())=="gloo"):
+            total_norm = total_norm.cpu()
         torch.distributed.all_reduce(total_norm,
                                      op=torch.distributed.ReduceOp.SUM,
                                      group=mpu.get_model_parallel_group())
+        if(torch.distributed.get_backend(mpu.get_model_parallel_group())=="gloo"):
+            total_norm = total_norm.cuda()
         total_norm = total_norm.item() ** (1.0 / norm_type)
 
     # Scale.

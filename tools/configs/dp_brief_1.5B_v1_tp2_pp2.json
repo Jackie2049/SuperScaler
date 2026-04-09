@@ -1,0 +1,57 @@
+{
+    "model_name": "gpt",
+    "model_size": "1_5B",
+    "num_layers": 28,
+    "seq_length": 32,
+    "max_position_embeddings": 32,
+    "num_attention_heads": 12,
+    "hidden_size": 1536,
+    "pipe":[
+    {   "global_batch_size": 2048,
+        "micro_batch_size":8,
+        "num_stages": 2,
+        "num_gpus": [
+            2,
+            2
+        ],
+        "checkpoint_activations": [
+            false,
+            false
+        ],
+        "resharding_stages": [
+            false,
+            false
+        ],
+        "num_ops_in_each_stage": [
+            141,
+            142 
+        ],
+        "model_parallel_size_of_each_stage": [
+            2,
+            2
+        ],
+        "context_parallel_size_of_each_stage": [
+            1,
+            1
+        ],
+        "data_parallel_size_of_each_stage": [
+            1,
+            1
+        ],
+        "recompute_ops": [
+            [
+                0
+            ],
+            [
+                0
+            ]
+        ],
+        "algo_of_each_stage": [
+            0,
+            0
+        ]
+        
+    }
+
+    ]
+}

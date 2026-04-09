@@ -54,7 +54,7 @@ def parse_args(extra_args_provider=None, defaults={},
     # Aceso arguments
     parser = _add_flexpipe_args(parser)
     parser = _add_profiler_args(parser)
-
+    parser = _add_share_activation_args(parser)
     # Custom arguments.
     if extra_args_provider is not None:
         parser = extra_args_provider(parser)
@@ -69,7 +69,13 @@ def parse_args(extra_args_provider=None, defaults={},
     args.rank = int(os.getenv('RANK', '0'))
     args.world_size = int(os.getenv("WORLD_SIZE", '1'))
 
+    if(args.prof_new_gpt):
+        args.num_ops_each_layer = 10
+    else:
+        args.num_ops_each_layer = 13
+
     if args.prof_tp_size is not None:
+        args.offset = 0
         args.global_batch_size = 1 
         args.micro_batch_size = 1
         args.num_ops_in_each_stage = [1]
@@ -78,6 +84,10 @@ def parse_args(extra_args_provider=None, defaults={},
         args.data_parallel_size_of_each_op = [[1]]
         args.model_name = ""
         args.resharding_stages = [True]
+        if args.prof_cp_size is not None:
+            args.context_parallel_size_of_each_op = [[args.prof_cp_size]]
+        else:
+            args.context_parallel_size_of_each_op = [[1]]
 
         if len(args.prof_repeat_times) > 1:
             assert args.prof_repeat_threshold is not None, "when args.prof_repeat_times is a list, a threshold is required."
@@ -91,13 +101,12 @@ def parse_args(extra_args_provider=None, defaults={},
         config_dict = json.load(f)
 
     args.model_name = config_dict["model_name"]
-    args.global_batch_size = config_dict["global_batch_size"]
-    args.micro_batch_size = config_dict["micro_batch_size"]
     args.num_layers = config_dict["num_layers"]
-
+    args.model_size = config_dict["model_size"]
     if args.model_name in ["gpt"]:
         args.num_attention_heads = config_dict["num_attention_heads"]
         args.hidden_size = config_dict["hidden_size"]
+        args.ffn_hidden_size = config_dict.get("ffn_hidden_size", None)
         args.max_position_embeddings = config_dict["max_position_embeddings"]
         args.seq_length = config_dict["seq_length"]
     elif args.model_name in ["resnet"]:
@@ -113,28 +122,177 @@ def parse_args(extra_args_provider=None, defaults={},
         args.hidden_size = config_dict["hidden_size"]
         args.ffn_hidden_size = config_dict["ffn_hidden_size"]
              
-    args.num_ops_in_each_stage = config_dict["num_ops_in_each_stage"]
-    args.num_gpus = config_dict["num_gpus"]
-    args.num_stages = config_dict["num_stages"]
-    args.algo_of_each_op = config_dict["algo_of_each_op"]
-    args.model_parallel_size_of_each_op = config_dict["model_parallel_size_of_each_op"]
-    args.data_parallel_size_of_each_op = config_dict["data_parallel_size_of_each_op"]
-    args.recompute_ops = config_dict["recompute_ops"]
-    args.resharding_stages = config_dict["resharding_stages"]
-    args.checkpoint_activations = config_dict["checkpoint_activations"]
+    # args.num_ops_in_each_stage = config_dict["num_ops_in_each_stage"]
+    # args.num_gpus = config_dict["num_gpus"]
+    # args.micro_batch_size = config_dict["micro_batch_size"]
+    # args.num_stages = config_dict["num_stages"]
+    # args.algo_of_each_op = config_dict["algo_of_each_op"]
+    # args.model_parallel_size_of_each_op = config_dict["model_parallel_size_of_each_op"]
+    # args.data_parallel_size_of_each_op = config_dict["data_parallel_size_of_each_op"]
+    # args.recompute_ops = config_dict["recompute_ops"]
+    # args.resharding_stages = config_dict["resharding_stages"]
+    # args.checkpoint_activations = config_dict["checkpoint_activations"]
 
-    assert args.world_size == sum(args.num_gpus), \
-        'number of GPUs should be equal to sum(mp_size * dp_size)'
+    args.num_gpus_each_pipe = []
+    args.num_ops_in_each_stage_each_pipe = []
+    args.micro_batch_size_each_pipe = []
+    args.num_stages_each_pipe = []
+    args.algo_of_each_op_each_pipe = []
+    args.model_parallel_size_of_each_op_each_pipe = []
+    args.data_parallel_size_of_each_op_each_pipe = []
+    args.context_parallel_size_of_each_op_each_pipe = []
+    args.recompute_ops_each_pipe = []
+    args.resharding_stages_each_pipe = []
+    args.checkpoint_activations_each_pipe = []
+    args.global_batch_size_each_pipe = []
+    args.sum_gpus_each_pipe = []
+    args.pipe_num = len (config_dict["pipe"])
+
+    args.mbs_seq =eval(args.mbs_seq)
+    mbs_seq = []
+
+    for pipe in config_dict["pipe"]:
+        args.num_gpus_each_pipe.append(pipe["num_gpus"])
+        args.num_ops_in_each_stage_each_pipe.append(pipe["num_ops_in_each_stage"])
+        args.micro_batch_size_each_pipe.append(pipe["micro_batch_size"])
+        args.num_stages_each_pipe.append(pipe["num_stages"])
+
+        if("algo_of_each_op" in pipe):
+            args.algo_of_each_op_each_pipe.append(pipe["algo_of_each_op"])
+        else:
+            assert "algo_of_each_stage" in pipe
+            algo_of_each_op_each_pipe = []
+            for stage in range(len(pipe["algo_of_each_stage"])):
+                algo_of_each_op_each_pipe.append([pipe["algo_of_each_stage"][stage]] * pipe["num_ops_in_each_stage"][stage])
+            args.algo_of_each_op_each_pipe.append(algo_of_each_op_each_pipe)
+
+        if("model_parallel_size_of_each_op" in pipe):
+            args.model_parallel_size_of_each_op_each_pipe.append(pipe["model_parallel_size_of_each_op"])
+        else:
+            assert "model_parallel_size_of_each_stage" in pipe
+            model_parallel_size_of_each_op_each_pipe = []
+            for stage in range(len(pipe["model_parallel_size_of_each_stage"])):
+                model_parallel_size_of_each_op_each_pipe.append([pipe["model_parallel_size_of_each_stage"][stage]] * pipe["num_ops_in_each_stage"][stage])
+            args.model_parallel_size_of_each_op_each_pipe.append(model_parallel_size_of_each_op_each_pipe)
+
+        if("data_parallel_size_of_each_op" in pipe):
+            args.data_parallel_size_of_each_op_each_pipe.append(pipe["data_parallel_size_of_each_op"])
+        else:
+            assert "data_parallel_size_of_each_stage" in pipe
+            data_parallel_size_of_each_op_each_pipe = []
+            for stage in range(len(pipe["data_parallel_size_of_each_stage"])):
+                data_parallel_size_of_each_op_each_pipe.append([pipe["data_parallel_size_of_each_stage"][stage]] * pipe["num_ops_in_each_stage"][stage])
+            args.data_parallel_size_of_each_op_each_pipe.append(data_parallel_size_of_each_op_each_pipe)
+        
+        if("context_parallel_size_of_each_op" in pipe):
+            args.context_parallel_size_of_each_op_each_pipe.append(pipe["context_parallel_size_of_each_op"])
+        elif "context_parallel_size_of_each_stage" in pipe:
+            # assert "context_parallel_size_of_each_stage" in pipe
+            context_parallel_size_of_each_op_each_pipe = []
+            for stage in range(len(pipe["context_parallel_size_of_each_stage"])):
+                context_parallel_size_of_each_op_each_pipe.append([pipe["context_parallel_size_of_each_stage"][stage]] * pipe["num_ops_in_each_stage"][stage])
+            args.context_parallel_size_of_each_op_each_pipe.append(context_parallel_size_of_each_op_each_pipe)
+        else:
+            context_parallel_size_of_each_op_each_pipe = []
+            for stage in range(pipe["num_stages"]):
+                context_parallel_size_of_each_op_each_pipe.append([1] * pipe["num_ops_in_each_stage"][stage])
+            args.context_parallel_size_of_each_op_each_pipe.append(context_parallel_size_of_each_op_each_pipe)
+        
+
+        args.recompute_ops_each_pipe.append(pipe["recompute_ops"])
+        args.resharding_stages_each_pipe.append(pipe["resharding_stages"])
+        args.checkpoint_activations_each_pipe.append(pipe["checkpoint_activations"])
+        args.global_batch_size_each_pipe.append(pipe["global_batch_size"])
+        args.sum_gpus_each_pipe.append(sum(pipe["num_gpus"]))
+        mbs_seq.append([ [ pipe["micro_batch_size"], args.seq_length] ]*(pipe["global_batch_size"]//pipe["micro_batch_size"]))
+
+    if(args.mbs_seq==[]):
+        args.mbs_seq = mbs_seq
+    print("sum_gpus_each_pipe:", args.sum_gpus_each_pipe)
+    current_pipe = 0 
+    current_gpu = args.sum_gpus_each_pipe[0]
+    while(args.rank >= current_gpu):
+        current_pipe += 1
+        current_gpu += args.sum_gpus_each_pipe[current_pipe]
+    print(f"rank {args.rank} assigned to pipe {current_pipe}")
+    args.current_pipe = current_pipe
+    args.offset = current_gpu - args.sum_gpus_each_pipe[current_pipe]
+    args.global_batch_size = args.global_batch_size_each_pipe[current_pipe]
+    args.num_gpus = args.num_gpus_each_pipe[current_pipe]
+    args.num_ops_in_each_stage = args.num_ops_in_each_stage_each_pipe[current_pipe]
+    args.micro_batch_size = args.micro_batch_size_each_pipe[current_pipe]
+    args.num_stages = args.num_stages_each_pipe[current_pipe]
+    args.algo_of_each_op = args.algo_of_each_op_each_pipe[current_pipe]
+    args.model_parallel_size_of_each_op = args.model_parallel_size_of_each_op_each_pipe[current_pipe]
+    args.data_parallel_size_of_each_op = args.data_parallel_size_of_each_op_each_pipe[current_pipe]
+    args.context_parallel_size_of_each_op = args.context_parallel_size_of_each_op_each_pipe[current_pipe]
+    args.recompute_ops = args.recompute_ops_each_pipe[current_pipe]
+    args.resharding_stages = args.resharding_stages_each_pipe[current_pipe]
+    args.checkpoint_activations = args.checkpoint_activations_each_pipe[current_pipe]
+    args.num_op = sum(args.num_ops_in_each_stage)
+
+    args.rank_to_pipe = []
+    args.rank_to_stage = []
+    args.rank_to_offset = []
+    args.offset_list_each_pipe = [0]
+    args.offset_list_each_pipe.extend(args.sum_gpus_each_pipe)
+    # args.offset_list_each_pipe = [0,4,8,12,16]
+    for i in range(1,len(args.offset_list_each_pipe)):
+        args.offset_list_each_pipe[i] +=args.offset_list_each_pipe[i-1]
+    for rank_ in range(args.world_size):
+        current_pipe = 0 
+        current_gpu = args.sum_gpus_each_pipe[0]
+        while(rank_ >= current_gpu):
+            current_pipe += 1
+            current_gpu += args.sum_gpus_each_pipe[current_pipe]
+        args.rank_to_pipe.append(current_pipe)
+        args.rank_to_offset.append(current_gpu - args.sum_gpus_each_pipe[current_pipe])
+        # num_gpu_each_stage_in_pipe = args.num_gpus_each_pipe[current_pipe]
+        # current_stage = 0
+        # current_gpu = 0
+        # while(rank_ -args.rank_to_offset[rank_]  > current_gpu):
+        #     current_gpu += num_gpu_each_stage_in_pipe[current_stage]
+        #     current_stage += 1
     
-    if args.rank == 0:
-        print('[FlexPipe] using world size: {}, data-parallel-size: {}, '
-            'tensor-model-parallel size: {}, '
-            'pipeline-model-parallel size: {} '
-            'interleave-factor: {}'.format(
-                args.world_size, args.data_parallel_size_of_each_op,
-                args.model_parallel_size_of_each_op,
-                args.pipeline_model_parallel_size,
-                args.interleave_factor), flush=True)
+    def assign_boxes(capacities):
+        total_balls = sum(capacities)
+        current = [0] * len(capacities)
+        result = []
+        for ball in range(total_balls):
+            for idx, cap in enumerate(capacities):
+                if current[idx] < cap:
+                    current[idx] += 1
+                    result.append(idx)
+                    break
+        return result
+   
+    for i in range(args.pipe_num):  
+        args.rank_to_stage.extend(assign_boxes(args.num_gpus_each_pipe[i]))
+
+
+    # args.micro_batch_size = config_dict["micro_batch_size"]
+    # args.num_stages = config_dict["num_stages"]
+    # args.algo_of_each_op = config_dict["algo_of_each_op"]
+    # args.model_parallel_size_of_each_op = config_dict["model_parallel_size_of_each_op"]
+    # args.data_parallel_size_of_each_op = config_dict["data_parallel_size_of_each_op"]
+    # args.recompute_ops = config_dict["recompute_ops"]
+    # args.resharding_stages = config_dict["resharding_stages"]
+    # args.checkpoint_activations = config_dict["checkpoint_activations"]
+
+
+
+    # assert args.world_size == sum(args.num_gpus), \ 
+    #     f'number of GPUs should be equal to sum(mp_size * dp_size),  args.num_gpus ={args.num_gpus} , args.world_size = {args.world_size}'
+    
+    # if args.rank == 0:
+    #     print('[FlexPipe] using world size: {}, data-parallel-size: {}, '
+    #         'tensor-model-parallel size: {}, '
+    #         'pipeline-model-parallel size: {} '
+    #         'interleave-factor: {}'.format(
+    #             args.world_size, args.data_parallel_size_of_each_op,
+    #             args.model_parallel_size_of_each_op,
+    #             args.pipeline_model_parallel_size,
+    #             args.interleave_factor), flush=True)
 
     # Set input defaults.
     for key in defaults:
@@ -352,7 +510,12 @@ def _add_logging_args(parser):
                        action='store_true',
                        help='If set, write validation perplexity to '
                        'tensorboard.')
-
+    group.add_argument('--log-detail-compute-time', action='store_true',
+                          help='If set, log detailed compute time.')
+    group.add_argument('--log-prefix', type=str, default=None,
+                          help='Prefix to add to all log messages.')
+                          
+    
     return parser
 
 
@@ -583,7 +746,7 @@ def _add_distributed_args(parser):
     group.add_argument('--num-layers-per-virtual-pipeline-stage', type=int, default=None,
                        help='Number of layers per virtual pipeline stage')
     group.add_argument('--distributed-backend', default='nccl',
-                       choices=['nccl', 'gloo'],
+                       choices=['nccl', 'gloo' , 'hccl'],
                        help='Which backend to use for distributed training.')
     group.add_argument('--DDP-impl', default='local',
                        choices=['local', 'torch'],
@@ -595,7 +758,7 @@ def _add_distributed_args(parser):
     group.add_argument('--no-scatter-gather-tensors-in-pipeline', action='store_false',
                        help='Use scatter/gather to optimize communication of tensors in pipeline',
                        dest='scatter_gather_tensors_in_pipeline')
-    group.add_argument('--local_rank', type=int, default=None,
+    group.add_argument('--local-rank', type=int, default=None,
                        help='local rank passed from distributed launcher.')
     group.add_argument('--lazy-mpu-init', type=bool, required=False,
                        help='If set to True, initialize_megatron() '
@@ -779,13 +942,20 @@ def _add_flexpipe_args(parser):
                        help='# of interleaved virtual stages in one physical stage.')                                      
     group.add_argument('--checkpoint-stages', nargs='+', default=[], 
                        help="An array of 1/0 to indicate if this stage will be activation checkpointed.")  
-    group.add_argument('--log-path', type=str, default="./", help='')          
+    group.add_argument('--log-path', type=str, default="./", help='')   
+    group.add_argument('--simi-pipe', action='store_true', help='')
+    group.add_argument('--network-factor', type=int, default=1, help='')
+    parser.add_argument('--mbs-seq', type=str, default='[]')
+    parser.add_argument('--comm-shape', action='store_true', help='')
+    parser.add_argument('--context-parallel-algo', type=str, default='ulysses_cp_algo',
+                       choices=['ulysses_cp_algo', 'megatron_cp_algo'], help='context parallel algorithm')
     return parser
 
 def _add_profiler_args(parser):
     group = parser.add_argument_group(title='flexpipe_profiler')
 
     group.add_argument('--prof-tp-size', type=int, default=None, help='Profiler tp size.')
+    group.add_argument('--prof-cp-size', type=int, default=None, help='Profiler tp size.')
     group.add_argument('--prof-path', type=str, default=None, help='')
     group.add_argument('--prof-cache-file', type=str, default=None, help='')
     group.add_argument('--prof-model-name', type=str, default='all', help='')
@@ -801,5 +971,43 @@ def _add_profiler_args(parser):
     group.add_argument('--prof-node-rank', type=int, default=None, help='')
     group.add_argument('--prof-ref-data', type=str, default=None, help='')
     group.add_argument('--prof-mbs-list', nargs='+', type=int, default=None, help='')
+    group.add_argument('--prof-new-gpt', action='store_true', help='')
+    group.add_argument('--prof-seq-len-list', nargs='+', type=int, default=None, help='')
 
+    return parser
+
+def _add_share_activation_args(parser):
+    group = parser.add_argument_group(title='share_activation')
+
+    group.add_argument('--share-activation', action='store_true',
+                       help='Enable share activation to reduce memory usage.')
+    group.add_argument('--intra-batch-share', action='store_true',
+                       help='Enable share activation to reduce memory usage.')  
+    group.add_argument('--dp-workload-balance', action='store_true',
+                          help='Enable data parallel workload balance when using share activation.')
+    group.add_argument('--pp-workload-balance', action='store_true',
+                            help='Enable pipeline parallel workload balance when using share activation.')
+    group.add_argument('--packing', action='store_true',
+                       help='Enable packing for variable-length sequences.')
+    group.add_argument('--zigzag-ring-attn', action='store_true',
+                       help='Enable zigzag ring attention for packing.')
+    group.add_argument('--system-warm', type=int, default=0,
+                       help='Enable system warmup for packing.')
+    group.add_argument('--enable-token-level-balance', action='store_true',
+                       help='Enable token-level workload balance when using share activation.')
+    group.add_argument('--input-token-path', type=str, default=None,
+                       help='Path to input token lengths for share activation workload balance.')
+    group.add_argument('--record-path', type=str, default=None,
+                       help='Path to record memory usage.')
+    group.add_argument('--record-prefix', type=str, default=None,
+                       help='Prefix for memory usage record files.')
+    group.add_argument('--dp-simi', type=int, default=1,
+                       help='Degree of data parallelism for similarity calculation in share activation.')
+    group.add_argument('--save-all-activation', action='store_true',
+                       help='Enable share activation to save all activations for debug.')
+    group.add_argument('--max-token-num', type=int, default=2048,
+                          help='Maximum token number for mbs.')
+    group.add_argument('--token-mode', action ='store_true',
+                       help='Enable token-level sample mode.')
+    
     return parser

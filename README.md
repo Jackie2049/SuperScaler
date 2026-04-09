@@ -35,8 +35,11 @@ In this artifact evaluation, we will check the functionality of Aceso, by workin
         Without specifically noted, all the following scripts are executed inside docker container.
 
     - **Option 2: manual installation**
-        - Python >=3.7
+        - Python >=3.8 #modify
         - CUDA 11.6
+        ```
+        source external/spack/share/spack/setup-env.sh 
+        ```
         - PyTorch 1.12.0:
             ```
             pip3 install torch==1.12.0+cu116 -f https://download.pytorch.org/whl/torch/
@@ -54,9 +57,11 @@ In this artifact evaluation, we will check the functionality of Aceso, by workin
             ```
         - Alpa 0.1.5 (Baseline system): 
             ```
+            export LD_LIBRARY_PATH=./external/spack/opt/spack/linux-ubuntu20.04-icelake/gcc-9.5.0/cuda-11.6.2-zczko455kcqmm5obdx5hgmmdcuczwvcr/targets/x86_64-linux/lib/:$LD_LIBRARY_PATH
             cd external/alpa
             pip3 install -r requirements.txt
-            pip3 install https://github.com/alpa-projects/alpa/releases/download/v0.1.5/jaxlib-0.3.5%2Bcuda113.cudnn820-cp37-none-manylinux2010_x86_64.whl
+            pip3 install https://github.com/alpa-projects/alpa/releases/download/v0.1.5/jaxlib-0.3.5%2Bcuda113.cudnn820-cp37-none-manylinux2010_x86_64.whl            
+            pip3 install https://github.com/alpa-projects/alpa/releases/download/v0.1.5/jaxlib-0.3.5%2Bcuda113.cudnn820-cp38-none-manylinux2010_x86_64.whl
             sudo apt-get update 
             sudo apt install coinor-cbc -y
             cd ../..
@@ -467,6 +472,19 @@ For the other arguments, please refer to Megatron-LM's documentation.
 
     However, in some machines with complex GPU topology, the adjacent GPUs may not be connected via the highest bandwidth. You can manually change the GPU order using the environment `CUDA_VISIBLE_DEVICES`.
 
+## Reference
+
+Please cite Aceso in your publications if it helps your research:
+
+```
+@inproceedings{liu2024aceso,
+  title={Aceso: Efficient Parallel DNN Training through Iterative Bottleneck Alleviation},
+  author={Guodong Liu and Youshan Miao and Zhiqi Lin and Xiaoxiang Shi and Saeed Maleki and Fan Yang and Yungang Bao and Sa Wang},
+  booktitle={Proceedings of the Nineteenth European Conference on Computer Systems},
+  year={2024}
+}
+```
+
 ## Microsoft Open Source Code of Conduct
 
   This project has adopted the [Microsoft Open Source Code of Conduct](https://opensource.microsoft.com/codeofconduct/).
@@ -475,3 +493,9 @@ For the other arguments, please refer to Megatron-LM's documentation.
   - [Microsoft Open Source Code of Conduct](https://opensource.microsoft.com/codeofconduct/)
   - [Microsoft Code of Conduct FAQ](https://opensource.microsoft.com/codeofconduct/faq/)
   - Contact [opencode@microsoft.com](mailto:opencode@microsoft.com) with questions or concerns
+
+
+conda activate aceso
+source ../external/spack/share/spack/setup-env.sh 
+spack install cuda@11.6
+spack load cuda@11.6

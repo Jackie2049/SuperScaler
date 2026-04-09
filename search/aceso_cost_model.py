@@ -424,6 +424,8 @@ def get_peak_activations(ops, recompute_ops, mbs, tp, algo):
     global activations
     saved_activations = 0
     saved_activations_list = [0]
+    # 对 recompute_ops 进行遍历，如果两个相邻的 op 都需要重计算，那么计算这两个 op 之间的 saved_activations
+    # 如果两个相邻的 op 之间有一个不需要重计算，那么将 saved_activations 加入 saved_activations_list 中
 
     for i in range(len(ops) - 1):
         if recompute_ops[i] == 1 and recompute_ops[i+1] == 1:
@@ -443,7 +445,7 @@ def get_peak_activations(ops, recompute_ops, mbs, tp, algo):
             if saved_activations > 0:
                 saved_activations_list.append(saved_activations)
                 saved_activations = 0
-
+    
     return max(saved_activations_list)
 
 def get_reserved_memory(ops, mbs, tp, dp, algo, memory_weights):
@@ -591,7 +593,7 @@ def predict_time_breakdown(config, print_time=False, print_memory=False):
         _fwd_comp, _bwd_comp, _in_comm, _out_comm, _tp_comm = get_time_v3(ops, _mbs_list, _tp_size, algo_list, _dp_size, in_cross_node, out_cross_node)
         ideal_time = (_fwd_comp + _bwd_comp + _in_comm + _out_comm) / 1000
 
-        ## calculate time breakdown at sum of GPUs
+        ## calculate time breakdown at sum of GPUs 指的是所有的 GPU 都在计算的情况下的时间
         eff_loss_time = (fwd_comp + bwd_comp) - (_fwd_comp + _bwd_comp) / num_gpus
 
         ## calculate time breakdown per GPU
@@ -792,6 +794,9 @@ def predict_stage_time_helper(config, stage_index):
 
 ## op_groups: {"op_name": {"index": [], "activation_size":[], "recomputed": False, "sum_size": 0}}
 def get_next_recompute_op_group(ops, recompute_ops, base_batch_size, tp_size, dp_size, num_stages_behind, algo_list, op_groups, exceed_memory):
+    '''
+    从最大的saved activations开始，逐渐减少saved activations，直到内存占用小于阈值
+    '''
     max_saved_size = 0
     max_saved_op_name = None
     for op_name in op_groups:
@@ -825,9 +830,11 @@ def check_recompute(ops, base_batch_size, tp_size, dp_size, num_stages_behind, a
         recompute_ops = [1 for _ in range(num_ops)]
         return recompute_ops
     recompute_ops = [0 for _ in range(num_ops)]
+    # 预测该stage的内存占用
     stage_memory = predict_stage_memory_helper(None, None, ops, recompute_ops, tp_size, dp_size, base_batch_size, num_stages_behind, algo_list)
-    stage_memory += args.peak_mem_in_backward
+    stage_memory += args.peak_mem_in_backward # args.peak_mem_in_backward = 0
 
+    # 如果内存占用小于阈值，直接全部recompute
     if stage_memory - args.memory_limit <= 0:
         return recompute_ops
 
@@ -840,13 +847,14 @@ def check_recompute(ops, base_batch_size, tp_size, dp_size, num_stages_behind, a
         tmp_activation_size = get_activation_size(ops[index], base_batch_size//dp_size[index], tp_size[index], algo_list[index]) * (num_stages_behind + 1)
         op_groups[ops[index]]["activation_size"].append(tmp_activation_size)
         op_groups[ops[index]]["sum_size"] += tmp_activation_size    
-    
     mbs_list = [base_batch_size // dp_size[i] for i in range(len(dp_size))]
 
     initial_saved_activations = 0
     initial_peak_activations = 0
     
+    #获得当前的saved activations和peak activations
     current_peak_activations = get_peak_activations(ops, recompute_ops, mbs_list, tp_size, algo_list)    
+    # 从最大的saved activations开始，逐渐减少saved activations，直到内存占用小于阈值
     while stage_memory - args.memory_limit > 0:
         saved_index_group, saved_size_list = get_next_recompute_op_group(ops, recompute_ops, base_batch_size, tp_size, dp_size, num_stages_behind, algo_list, op_groups, stage_memory - args.memory_limit)
         if saved_index_group is not None:
@@ -872,6 +880,9 @@ def check_recompute(ops, base_batch_size, tp_size, dp_size, num_stages_behind, a
     return recompute_ops   
 
 def update_recompute(config, stage_idx=None):
+    '''
+    更新stage的recompute_ops
+    '''
     if stage_idx is not None:
         updated_stages = [stage_idx]
     else:
@@ -879,7 +890,7 @@ def update_recompute(config, stage_idx=None):
 
     for index in updated_stages:
         stage = config.stages[index]
-        stage.recompute_ops = check_recompute(stage.ops, config.micro_bs, 
+        stage.recompute_ops = check_recompute(stage.ops, config.micro_bs,  #返回在内存限制下的recompute_ops
             stage.tp_size, stage.dp_size, stage.num_stages_behind, stage.algo)
 
 def wrap_predict_delta_time(config, longest_stage, shortest_stage, num_ops_moved, decrease=True):

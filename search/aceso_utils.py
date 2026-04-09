@@ -384,15 +384,16 @@ def add_path_args(parser):
     group.add_argument('--profiled-time-path', type=str, default=None, help='')
     group.add_argument('--config-save-path', type=str, default=None, help='')
     group.add_argument('--config-suffix', type=str, default=None, help='')
+    group.add_argument('--save-prefix', type=str, default="", help='')
 
     return parser
 
 def add_budget_args(parser):
     group = parser.add_argument_group(title='budgets for the search algorithm')
     group.add_argument('--max-num-hops', type=int, default=None, help='')
-    group.add_argument('--max-num-trials', type=int, default=100, help='') 
+    group.add_argument('--max-num-trials', type=int, default=100, help='max number of search time') 
     group.add_argument('--time-budget-per-trial', type=int, default=None, help='')
-    group.add_argument('--time-budget-total', type=int, default=10, help='')
+    group.add_argument('--time-budget-total', type=int, default=10, help='Total time budget for the search')
     group.add_argument('--start-num-stages', type=int, default=None, help='')
     group.add_argument('--end-num-stages', type=int, default=None, help='')
 
@@ -499,7 +500,7 @@ def parse_args():
 
     if args.start_num_stages is None or args.end_num_stages is None:
         args.start_num_stages = 1 
-        args.end_num_stages = min(args.num_gpus, 16)
+        args.end_num_stages = min(args.num_gpus, 16) #why 16?
     if args.max_tp is None:
         args.max_tp = args.num_gpus_per_node
 
@@ -545,6 +546,8 @@ def generate_balance_config(full_op_list, num_stages, args):
     while sum(num_gpus_list) < num_gpus and stop_flag:
         stop_flag = False
         for i in range(num_stages):
+            # 如果当前stage的gpu数量小于最大gpu数量，且当前stage的gpu数量小于剩余gpu数量
+            # 则将当前stage的gpu数量翻倍
             if sum(num_gpus_list) < num_gpus and num_gpus_list[i] < args.max_tp and num_gpus_list[i] <= (num_gpus - sum(num_gpus_list)):
                 num_gpus_list[i] *= 2
                 stop_flag = True
@@ -721,6 +724,10 @@ def generate_initial_config(num_stages, args):
         return read_config_from_json(args)     
 
 def sort_configs(config_list, sort_metric):
+    '''
+    按照sort_metric对config_list进行从小到大排序
+    使用的sort算法是插入排序
+    '''
     new_list = []
 
     if sort_metric == "max_stage_time":
@@ -882,7 +889,7 @@ def save_and_print_top_configs(result_dict, args):
     for i in range(min((args.end_num_stages - args.start_num_stages + 1), args.num_of_saved_configs, len(sorted_time_list))):
         stage_num = sorted_config_stage_list[i]
         src_file = f'{args.config_save_path}{args.model_name}_{args.model_size}_{stage_num}stages_{args.config_suffix}.json'
-        dst_file = f'{args.config_save_path}top_configs/{args.model_name}_{args.model_size}_{stage_num}stages_{args.config_suffix}.json'
+        dst_file = f'{args.config_save_path}top_configs/{args.model_name}_{args.model_size}_{args.save_prefix}_{args.time_budget_total}_{args.config_suffix}.json'
         if os.path.exists(src_file):
             shutil.copy(src_file, dst_file)
         

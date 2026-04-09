@@ -181,13 +181,12 @@ def _initialize_distributed():
             print('> initializing torch distributed ...', flush=True)
         # Manually set the device ids.
         if device_count > 0:
-            device = args.rank % device_count
-            if args.local_rank is not None:
-                assert args.local_rank == device, \
-                    'expected local-rank to be the same as rank % device-count.'
-            else:
-                args.local_rank = device
-            torch.cuda.set_device(device)
+            torch.cuda.set_device(args.local_rank)
+            device_id = torch.device(f'cuda:{args.local_rank}')
+        else:
+            device_id = None
+            torch.cuda.set_device(device_id)
+        
         # Call the init process
         init_method = 'tcp://'
         master_ip = os.getenv('MASTER_ADDR', 'localhost')
@@ -197,7 +196,12 @@ def _initialize_distributed():
             backend=args.distributed_backend,
             world_size=args.world_size, rank=args.rank,
             init_method=init_method)
-
+    start_time_tensor = torch.cuda.DoubleTensor([1])
+    if(args.distributed_backend == "gloo"):
+        start_time_tensor = start_time_tensor.cpu()
+    torch.distributed.all_reduce(start_time_tensor,
+                                 op=torch.distributed.ReduceOp.MIN)
+    # print(f'Rank {args.rank} : gloabl rank ({torch.distributed.get_rank()}) has data {start_time_tensor}')
     # Set the tensor model-parallel, pipeline model-parallel, and
     # data-parallel communicators.
     # Aceso: use different initialization function
@@ -205,6 +209,8 @@ def _initialize_distributed():
         if mpu.model_parallel_is_initialized():
             print('model parallel is already initialized')
         else:
+            if(args.prof_tp_size is None):
+                mpu.initialize_hete_dp(args)
             mpu.initialize_model_parallel_flexpipe()
 
 

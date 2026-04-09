@@ -1,0 +1,765 @@
+WARNING:torch.distributed.run:
+*****************************************
+Setting OMP_NUM_THREADS environment variable for each process to be 1 in default, to avoid your system being overloaded, please further tune the variable for optimal performance in your application as needed. 
+*****************************************
+------------------------ arguments ------------------------
+  accumulate_allreduce_grads_in_fp32 .............. False
+  adam_beta1 ...................................... 0.9
+  adam_beta2 ...................................... 0.999
+  adam_eps ........................................ 1e-08
+  adlr_autoresume ................................. False
+  adlr_autoresume_interval ........................ 1000
+  apply_query_key_layer_scaling ................... True
+  apply_residual_connection_post_layernorm ........ False
+  attention_dropout ............................... 0.1
+  attention_softmax_in_fp32 ....................... False
+  batch_size ...................................... None
+  bert_binary_head ................................ True
+  bert_load ....................................... None
+  bf16 ............................................ False
+  bias_dropout_fusion ............................. True
+  bias_gelu_fusion ................................ True
+  biencoder_projection_dim ........................ 0
+  biencoder_shared_query_context_model ............ False
+  block_data_path ................................. None
+  checkpoint_activations .......................... False
+  checkpoint_num_layers ........................... 1
+  checkpoint_stages ............................... []
+  clip_grad ....................................... 1.0
+  data_impl ....................................... infer
+  data_parallel_size_of_each_op ................... [[1]]
+  data_path ....................................... None
+  dataloader_type ................................. None
+  DDP_impl ........................................ local
+  decoder_seq_length .............................. None
+  distribute_checkpointed_activations ............. False
+  distributed_backend ............................. nccl
+  embedding_path .................................. None
+  empty_unused_memory_level ....................... 0
+  encoder_seq_length .............................. None
+  eod_mask_loss ................................... False
+  eval_interval ................................... 1000
+  eval_iters ...................................... 100
+  evidence_data_path .............................. None
+  exit_duration_in_mins ........................... None
+  exit_interval ................................... None
+  ffn_hidden_size ................................. None
+  finetune ........................................ False
+  flexpipe_config ................................. None
+  fp16 ............................................ False
+  fp16_lm_cross_entropy ........................... False
+  fp32_residual_connection ........................ False
+  global_batch_size ............................... 1
+  hidden_dropout .................................. 0.1
+  hysteresis ...................................... 2
+  ict_head_size ................................... None
+  ict_load ........................................ None
+  img_dim ......................................... 224
+  indexer_batch_size .............................. 128
+  indexer_log_interval ............................ 1000
+  init_method_std ................................. 0.02
+  init_method_xavier_uniform ...................... False
+  initial_loss_scale .............................. 4294967296
+  interleave_factor ............................... 1
+  kv_channels ..................................... None
+  layernorm_epsilon ............................... 1e-05
+  lazy_mpu_init ................................... None
+  load ............................................ None
+  local_rank ...................................... None
+  log_batch_size_to_tensorboard ................... False
+  log_interval .................................... 100
+  log_learning_rate_to_tensorboard ................ True
+  log_loss_scale_to_tensorboard ................... True
+  log_num_zeros_in_grad ........................... False
+  log_params_norm ................................. False
+  log_path ........................................ ./
+  log_timers_to_tensorboard ....................... False
+  log_validation_ppl_to_tensorboard ............... False
+  loss_scale ...................................... None
+  loss_scale_window ............................... 1000
+  lr .............................................. None
+  lr_decay_iters .................................. None
+  lr_decay_samples ................................ None
+  lr_decay_style .................................. linear
+  lr_warmup_fraction .............................. None
+  lr_warmup_iters ................................. 0
+  lr_warmup_samples ............................... 0
+  make_vocab_size_divisible_by .................... 128
+  mask_prob ....................................... 0.15
+  masked_softmax_fusion ........................... True
+  merge_file ...................................... None
+  micro_batch_size ................................ 1
+  min_loss_scale .................................. 1.0
+  min_lr .......................................... 0.0
+  mmap_warmup ..................................... False
+  model_name ...................................... 
+  model_parallel_size ............................. None
+  model_parallel_size_of_each_op .................. [[2]]
+  no_load_optim ................................... None
+  no_load_rng ..................................... None
+  no_save_optim ................................... None
+  no_save_rng ..................................... None
+  num_channels .................................... 3
+  num_classes ..................................... 1000
+  num_layers_per_virtual_pipeline_stage ........... None
+  num_ops_in_each_stage ........................... [1]
+  num_workers ..................................... 2
+  onnx_safe ....................................... None
+  openai_gelu ..................................... False
+  optimizer ....................................... adam
+  override_lr_scheduler ........................... False
+  patch_dim ....................................... 16
+  pipeline_model_parallel_size .................... 1
+  prof_cache_file ................................. /workspace/aceso/profiler/profiled-time-hete_11_25//A100/gpt_350M/gpt_op_profile.pkl
+  prof_mbs_list ................................... None
+  prof_memory_only ................................ False
+  prof_model_name ................................. gpt
+  prof_model_size ................................. 350M
+  prof_node_rank .................................. 0
+  prof_num_nodes .................................. None
+  prof_path ....................................... /workspace/aceso/profiler/profiled-time-hete_11_25//A100/gpt_350M/
+  prof_ref_data ................................... /workspace/aceso/profiler/profiled-time-eurosys/gpt_op_profile.pkl
+  prof_repeat_threshold ........................... 5000
+  prof_repeat_times ............................... [40, 10]
+  prof_skip_running ............................... False
+  prof_time_only .................................. False
+  prof_tp_size .................................... 2
+  prof_warmup_threshold ........................... 100000
+  prof_warmup_times ............................... 10
+  query_in_block_prob ............................. 0.1
+  rampup_batch_size ............................... None
+  rank ............................................ 0
+  reset_attention_mask ............................ False
+  reset_position_ids .............................. False
+  resharding_stages ............................... [True]
+  retriever_report_topk_accuracies ................ []
+  retriever_score_scaling ......................... False
+  retriever_seq_length ............................ 256
+  sample_rate ..................................... 1.0
+  save ............................................ None
+  save_interval ................................... None
+  scatter_gather_tensors_in_pipeline .............. True
+  seed ............................................ 1234
+  sgd_momentum .................................... 0.9
+  short_seq_prob .................................. 0.1
+  split ........................................... 969, 30, 1
+  tensor_model_parallel_size ...................... 1
+  tensorboard_dir ................................. None
+  tensorboard_log_interval ........................ 1
+  tensorboard_queue_size .......................... 1000
+  titles_data_path ................................ None
+  tokenizer_type .................................. None
+  train_iters ..................................... None
+  train_samples ................................... None
+  use_checkpoint_lr_scheduler ..................... False
+  use_contiguous_buffers_in_ddp ................... False
+  use_cpu_initialization .......................... None
+  use_one_sent_docs ............................... False
+  virtual_pipeline_model_parallel_size ............ 1
+  vocab_extra_ids ................................. 0
+  vocab_file ...................................... None
+  warmup .......................................... None
+  weight_decay .................................... 0.01
+  world_size ...................................... 2
+-------------------- end of arguments ---------------------
+setting number of micro-batches to constant 1
+> initializing torch distributed ...
+test ReduceOp
+test ReduceOp
+Rank 1 : gloabl rank (1) has data tensor([1.], device='cuda:1', dtype=torch.float64)
+i = 0, len( args.model_parallel_size_of_each_op[i])=1
+Rank 0 : gloabl rank (0) has data tensor([1.], device='cuda:0', dtype=torch.float64)
+i = 0, len( args.data_parallel_size_of_each_op[i])=1
+i = 0, len( args.model_parallel_size_of_each_op[i])=1
+i = 0, len( args.data_parallel_size_of_each_op[i])=1
+> initializing FlexPipe...
+[DEBUG]|rank 0|     pipeline_rank= 0 |     tp_size= 2 |     tp_rank=0 |     tp_src_rank=0 |     dp_size= 1 |     parent ranks=[0] |     child ranks = [0] |     args.micro_batch_size = 1 |     DATA_PARALLEL_GROUP = <torch._C._distributed_c10d.ProcessGroupNCCL object at 0x7fcfc3a0df30> |     TENSOR_MODEL_PARALLEL_GROUP = <torch._C._distributed_c10d.ProcessGroupNCCL object at 0x7fcfc3a0dfb0> |     PIPELINE_MODEL_PARALLEL_GROUP = None |     
+
+> setting random seeds to 1234 ...
+[DEBUG]|rank 1|     pipeline_rank= 0 |     tp_size= 2 |     tp_rank=1 |     tp_src_rank=0 |     dp_size= 1 |     parent ranks=[1] |     child ranks = [1] |     args.micro_batch_size = 1 |     DATA_PARALLEL_GROUP = <torch._C._distributed_c10d.ProcessGroupNCCL object at 0x7f89ede632b0> |     TENSOR_MODEL_PARALLEL_GROUP = <torch._C._distributed_c10d.ProcessGroupNCCL object at 0x7f89ede63430> |     PIPELINE_MODEL_PARALLEL_GROUP = None |     
+
+> initializing model parallel cuda seeds on global rank 0, model parallel rank 0, and data parallel rank 0 with model parallel seed: 3952 and data parallel seed: 1234
+> compiling dataset index builder ...
+make: Entering directory '/workspace/aceso/runtime/megatron/data'
+make: Nothing to be done for 'default'.
+make: Leaving directory '/workspace/aceso/runtime/megatron/data'
+>>> done with dataset index builder. Compilation time: 0.278 seconds
+> compiling and loading fused kernels ...
+Detected CUDA files, patching ldflags
+Emitting ninja build file /workspace/aceso/profiler/../runtime/megatron/fused_kernels/build/build.ninja...
+Building extension module scaled_upper_triang_masked_softmax_cuda...
+Allowing ninja to set a default number of workers... (overridable by setting the environment variable MAX_JOBS=N)
+ninja: no work to do.
+Loading extension module scaled_upper_triang_masked_softmax_cuda...
+Detected CUDA files, patching ldflags
+Emitting ninja build file /workspace/aceso/profiler/../runtime/megatron/fused_kernels/build/build.ninja...
+Building extension module scaled_masked_softmax_cuda...
+Allowing ninja to set a default number of workers... (overridable by setting the environment variable MAX_JOBS=N)
+ninja: no work to do.
+Loading extension module scaled_masked_softmax_cuda...
+Detected CUDA files, patching ldflags
+Emitting ninja build file /workspace/aceso/profiler/../runtime/megatron/fused_kernels/build/build.ninja...
+Building extension module scaled_softmax_cuda...
+Allowing ninja to set a default number of workers... (overridable by setting the environment variable MAX_JOBS=N)
+ninja: no work to do.
+Loading extension module scaled_softmax_cuda...
+Detected CUDA files, patching ldflags
+Emitting ninja build file /workspace/aceso/profiler/../runtime/megatron/fused_kernels/build/build.ninja...
+Building extension module fused_mix_prec_layer_norm_cuda...
+Allowing ninja to set a default number of workers... (overridable by setting the environment variable MAX_JOBS=N)
+ninja: no work to do.
+Loading extension module fused_mix_prec_layer_norm_cuda...
+>>> done with compiling and loading fused kernels. Compilation time: 3.120 seconds
+encoder-embedding: current_extra_size = 0= prev_extra_size 0+ sum_output_extra_size 0- sum_input_extra_size 0
+enc-1st-layernorm: current_extra_size = 12.0= prev_extra_size 0+ sum_output_extra_size 12.0- sum_input_extra_size 0
+enc-attention-qkv: current_extra_size = 18.0= prev_extra_size 12.0+ sum_output_extra_size 6.0- sum_input_extra_size 0
+enc-attention-score: current_extra_size = 18.0= prev_extra_size 18.0+ sum_output_extra_size 0- sum_input_extra_size 0
+enc-attention-softmax: current_extra_size = 18.0= prev_extra_size 18.0+ sum_output_extra_size 0- sum_input_extra_size 0
+enc-attention-dropout: current_extra_size = 18.0= prev_extra_size 18.0+ sum_output_extra_size 0- sum_input_extra_size 0
+enc-attention-context: current_extra_size = 12.0= prev_extra_size 18.0+ sum_output_extra_size 0- sum_input_extra_size 6.0
+enc-attention-dense: current_extra_size = 12.001953125= prev_extra_size 12.0+ sum_output_extra_size 0.001953125- sum_input_extra_size 0
+enc-post-attention-dropout: current_extra_size = 0.0= prev_extra_size 12.001953125+ sum_output_extra_size 0- sum_input_extra_size 12.001953125
+enc-2nd-layernorm: current_extra_size = 12.0= prev_extra_size 0.0+ sum_output_extra_size 12.0- sum_input_extra_size 0
+enc-MLP-GEMM-1: current_extra_size = 12.00390625= prev_extra_size 12.0+ sum_output_extra_size 0.00390625- sum_input_extra_size 0
+enc-MLP-gelu: current_extra_size = 12.0= prev_extra_size 12.00390625+ sum_output_extra_size 0- sum_input_extra_size 0.00390625
+enc-MLP-GEMM-2: current_extra_size = 12.001953125= prev_extra_size 12.0+ sum_output_extra_size 0.001953125- sum_input_extra_size 0
+enc-post-MLP-dropout: current_extra_size = 0.0= prev_extra_size 12.001953125+ sum_output_extra_size 0- sum_input_extra_size 12.001953125
+final-layernorm: current_extra_size = 0.0= prev_extra_size 0.0+ sum_output_extra_size 0- sum_input_extra_size 0
+gpt-post-process: current_extra_size = 0.0= prev_extra_size 0.0+ sum_output_extra_size 0- sum_input_extra_size 0
+working on encoder-embedding, mbs = 3, tp = 2, algo = 0 ... 
+encoder-embedding: current_extra_size = 0= prev_extra_size 0+ sum_output_extra_size 0- sum_input_extra_size 0
+enc-1st-layernorm: current_extra_size = 12.0= prev_extra_size 0+ sum_output_extra_size 12.0- sum_input_extra_size 0
+enc-attention-qkv: current_extra_size = 18.0= prev_extra_size 12.0+ sum_output_extra_size 6.0- sum_input_extra_size 0
+enc-attention-score: current_extra_size = 18.0= prev_extra_size 18.0+ sum_output_extra_size 0- sum_input_extra_size 0
+enc-attention-softmax: current_extra_size = 18.0= prev_extra_size 18.0+ sum_output_extra_size 0- sum_input_extra_size 0
+enc-attention-dropout: current_extra_size = 18.0= prev_extra_size 18.0+ sum_output_extra_size 0- sum_input_extra_size 0
+enc-attention-context: current_extra_size = 12.0= prev_extra_size 18.0+ sum_output_extra_size 0- sum_input_extra_size 6.0
+enc-attention-dense: current_extra_size = 12.001953125= prev_extra_size 12.0+ sum_output_extra_size 0.001953125- sum_input_extra_size 0
+enc-post-attention-dropout: current_extra_size = 0.0= prev_extra_size 12.001953125+ sum_output_extra_size 0- sum_input_extra_size 12.001953125
+enc-2nd-layernorm: current_extra_size = 12.0= prev_extra_size 0.0+ sum_output_extra_size 12.0- sum_input_extra_size 0
+enc-MLP-GEMM-1: current_extra_size = 12.00390625= prev_extra_size 12.0+ sum_output_extra_size 0.00390625- sum_input_extra_size 0
+enc-MLP-gelu: current_extra_size = 12.0= prev_extra_size 12.00390625+ sum_output_extra_size 0- sum_input_extra_size 0.00390625
+enc-MLP-GEMM-2: current_extra_size = 12.001953125= prev_extra_size 12.0+ sum_output_extra_size 0.001953125- sum_input_extra_size 0
+enc-post-MLP-dropout: current_extra_size = 0.0= prev_extra_size 12.001953125+ sum_output_extra_size 0- sum_input_extra_size 12.001953125
+final-layernorm: current_extra_size = 0.0= prev_extra_size 0.0+ sum_output_extra_size 0- sum_input_extra_size 0
+gpt-post-process: current_extra_size = 0.0= prev_extra_size 0.0+ sum_output_extra_size 0- sum_input_extra_size 0
+[results] encoder-embedding: fwd_compute = 1177.05 us, bwd_compute = 1081.85 us, fwd_allocated = 18.1 MB, fwd_reserved = 29.9 MB, bwd_reserved = 98.0 MB.
+[results] encoder-embedding: fwd_compute = 1177.17 us, bwd_compute = 1044.70 us, fwd_allocated = 18.1 MB, fwd_reserved = 29.9 MB, bwd_reserved = 98.0 MB.
+working on enc-1st-layernorm, mbs = 3, tp = 2, algo = 0 ... 
+[results] enc-1st-layernorm: fwd_compute = 41.18 us, bwd_compute = 99.16 us, fwd_allocated = 12.0 MB, fwd_reserved = 0.0 MB, bwd_reserved = 96.0 MB.
+[results] enc-1st-layernorm: fwd_compute = 40.70 us, bwd_compute = 109.16 us, fwd_allocated = 12.0 MB, fwd_reserved = 0.0 MB, bwd_reserved = 96.0 MB.
+working on enc-attention-qkv, mbs = 3, tp = 2, algo = 0 ... 
+[results] enc-attention-qkv: fwd_compute = 174.45 us, bwd_compute = 1527.71 us, fwd_allocated = 18.0 MB, fwd_reserved = 20.0 MB, bwd_reserved = 134.0 MB.[results] enc-attention-qkv: fwd_compute = 193.21 us, bwd_compute = 1519.20 us, fwd_allocated = 18.0 MB, fwd_reserved = 20.0 MB, bwd_reserved = 134.0 MB.
+
+working on enc-attention-score, mbs = 3, tp = 2, algo = 0 ... 
+[results] enc-attention-score: fwd_compute = 213.89 us, bwd_compute = 466.45 us, fwd_allocated = 192.0 MB, fwd_reserved = 192.0 MB, bwd_reserved = 404.0 MB.
+working on enc-attention-softmax, mbs = 3, tp = 2, algo = 0 ... 
+[results] enc-attention-score: fwd_compute = 257.10 us, bwd_compute = 409.12 us, fwd_allocated = 192.0 MB, fwd_reserved = 192.0 MB, bwd_reserved = 404.0 MB.
+[results] enc-attention-softmax: fwd_compute = 236.28 us, bwd_compute = 330.78 us, fwd_allocated = 192.0 MB, fwd_reserved = 0.0 MB, bwd_reserved = 576.0 MB.
+[results] enc-attention-softmax: fwd_compute = 234.87 us, bwd_compute = 361.14 us, fwd_allocated = 192.0 MB, fwd_reserved = 0.0 MB, bwd_reserved = 576.0 MB.
+working on enc-attention-dropout, mbs = 3, tp = 2, algo = 0 ... 
+[results] enc-attention-dropout: fwd_compute = 356.05 us, bwd_compute = 303.12 us, fwd_allocated = 288.0 MB, fwd_reserved = 0.0 MB, bwd_reserved = 768.0 MB.
+[results] enc-attention-dropout: fwd_compute = 357.68 us, bwd_compute = 342.52 us, fwd_allocated = 288.0 MB, fwd_reserved = 0.0 MB, bwd_reserved = 768.0 MB.
+working on enc-attention-context, mbs = 3, tp = 2, algo = 0 ... 
+[results] enc-attention-context: fwd_compute = 168.78 us, bwd_compute = 457.72 us, fwd_allocated = 6.0 MB, fwd_reserved = 0.0 MB, bwd_reserved = 224.0 MB.
+working on enc-attention-dense, mbs = 3, tp = 2, algo = 0 ... 
+[results] enc-attention-context: fwd_compute = 168.65 us, bwd_compute = 462.34 us, fwd_allocated = 6.0 MB, fwd_reserved = 0.0 MB, bwd_reserved = 224.0 MB.
+[results] enc-attention-dense: fwd_compute = 1116.71 us, bwd_compute = 218.30 us, fwd_allocated = 12.0 MB, fwd_reserved = 0.0 MB, bwd_reserved = 58.0 MB.
+[results] enc-attention-dense: fwd_compute = 1116.93 us, bwd_compute = 501.59 us, fwd_allocated = 12.0 MB, fwd_reserved = 0.0 MB, bwd_reserved = 58.0 MB.
+working on enc-post-attention-dropout, mbs = 3, tp = 2, algo = 0 ... 
+[results] enc-post-attention-dropout: fwd_compute = 78.39 us, bwd_compute = 283.66 us, fwd_allocated = 18.0 MB, fwd_reserved = 14.0 MB, bwd_reserved = 96.0 MB.
+[results] enc-post-attention-dropout: fwd_compute = 78.18 us, bwd_compute = 312.23 us, fwd_allocated = 18.0 MB, fwd_reserved = 14.0 MB, bwd_reserved = 96.0 MB.
+working on enc-2nd-layernorm, mbs = 3, tp = 2, algo = 0 ... 
+[results] enc-2nd-layernorm: fwd_compute = 44.03 us, bwd_compute = 153.28 us, fwd_allocated = 12.0 MB, fwd_reserved = 0.0 MB, bwd_reserved = 96.0 MB.
+[results] enc-2nd-layernorm: fwd_compute = 42.88 us, bwd_compute = 307.06 us, fwd_allocated = 12.0 MB, fwd_reserved = 0.0 MB, bwd_reserved = 96.0 MB.
+working on enc-MLP-GEMM-1, mbs = 3, tp = 2, algo = 0 ... 
+[results] enc-MLP-GEMM-1: fwd_compute = 134.74 us, bwd_compute = 1700.01 us, fwd_allocated = 24.0 MB, fwd_reserved = 0.0 MB, bwd_reserved = 84.0 MB.
+[results] enc-MLP-GEMM-1: fwd_compute = 133.22 us, bwd_compute = 1699.63 us, fwd_allocated = 24.0 MB, fwd_reserved = 0.0 MB, bwd_reserved = 84.0 MB.
+working on enc-MLP-gelu, mbs = 3, tp = 2, algo = 0 ... 
+[results] enc-MLP-gelu: fwd_compute = 57.36 us, bwd_compute = 503.49 us, fwd_allocated = 24.0 MB, fwd_reserved = 0.0 MB, bwd_reserved = 192.0 MB.
+[results] enc-MLP-gelu: fwd_compute = 58.10 us, bwd_compute = 516.75 us, fwd_allocated = 24.0 MB, fwd_reserved = 0.0 MB, bwd_reserved = 192.0 MB.
+working on enc-MLP-GEMM-2, mbs = 3, tp = 2, algo = 0 ... 
+[results] enc-MLP-GEMM-2: fwd_compute = 1200.63 us, bwd_compute = 409.26 us, fwd_allocated = 12.0 MB, fwd_reserved = 0.0 MB, bwd_reserved = 60.0 MB.
+[results] enc-MLP-GEMM-2: fwd_compute = 1200.44 us, bwd_compute = 456.58 us, fwd_allocated = 12.0 MB, fwd_reserved = 0.0 MB, bwd_reserved = 60.0 MB.
+working on enc-post-MLP-dropout, mbs = 3, tp = 2, algo = 0 ... 
+[results] enc-post-MLP-dropout: fwd_compute = 78.42 us, bwd_compute = 172.99 us, fwd_allocated = 18.0 MB, fwd_reserved = 14.0 MB, bwd_reserved = 96.0 MB.
+[results] enc-post-MLP-dropout: fwd_compute = 79.04 us, bwd_compute = 492.05 us, fwd_allocated = 18.0 MB, fwd_reserved = 14.0 MB, bwd_reserved = 96.0 MB.
+working on final-layernorm, mbs = 3, tp = 2, algo = 0 ... 
+[results] final-layernorm: fwd_compute = 61.85 us, bwd_compute = 747.85 us, fwd_allocated = 24.0 MB, fwd_reserved = 0.0 MB, bwd_reserved = 48.0 MB.
+[results] final-layernorm: fwd_compute = 61.64 us, bwd_compute = 909.58 us, fwd_allocated = 24.0 MB, fwd_reserved = 0.0 MB, bwd_reserved = 48.0 MB.
+working on gpt-post-process, mbs = 3, tp = 2, algo = 0 ... 
+[results] gpt-post-process: fwd_compute = 5483.52 us, bwd_compute = 5308.97 us, fwd_allocated = 600.1 MB, fwd_reserved = 299.9 MB, bwd_reserved = 0.0 MB.
+====== PROFILING RESULTS (gpt_350M, mbs = 3, tp = 2, algo = 0) ======
+[results] gpt-post-process: fwd_compute = 5557.52 us, bwd_compute = 5343.26 us, fwd_allocated = 600.1 MB, fwd_reserved = 299.9 MB, bwd_reserved = 0.0 MB.
+encoder-embedding: current_extra_size = 0= prev_extra_size 0+ sum_output_extra_size 0- sum_input_extra_size 0
+enc-1st-layernorm: current_extra_size = 12.0= prev_extra_size 0+ sum_output_extra_size 12.0- sum_input_extra_size 0
+enc-attention-qkv: current_extra_size = 24.0= prev_extra_size 12.0+ sum_output_extra_size 12.0- sum_input_extra_size 0
+encoder-embedding: current_extra_size = 0= prev_extra_size 0+ sum_output_extra_size 0- sum_input_extra_size 0
+enc-attention-score: current_extra_size = 24.0= prev_extra_size 24.0+ sum_output_extra_size 0- sum_input_extra_size 0
+enc-attention-softmax: current_extra_size = 24.0= prev_extra_size 24.0+ sum_output_extra_size 0- sum_input_extra_size 0
+enc-1st-layernorm: current_extra_size = 12.0= prev_extra_size 0+ sum_output_extra_size 12.0- sum_input_extra_size 0
+enc-attention-dropout: current_extra_size = 24.0= prev_extra_size 24.0+ sum_output_extra_size 0- sum_input_extra_size 0
+enc-attention-context: current_extra_size = 18.0= prev_extra_size 24.0+ sum_output_extra_size 0- sum_input_extra_size 6.0
+enc-attention-qkv: current_extra_size = 24.0= prev_extra_size 12.0+ sum_output_extra_size 12.0- sum_input_extra_size 0
+enc-attention-dense: current_extra_size = 18.001953125= prev_extra_size 18.0+ sum_output_extra_size 0.001953125- sum_input_extra_size 0
+enc-attention-score: current_extra_size = 24.0= prev_extra_size 24.0+ sum_output_extra_size 0- sum_input_extra_size 0
+enc-post-attention-dropout: current_extra_size = 6.0= prev_extra_size 18.001953125+ sum_output_extra_size 0- sum_input_extra_size 12.001953125
+enc-attention-softmax: current_extra_size = 24.0= prev_extra_size 24.0+ sum_output_extra_size 0- sum_input_extra_size 0
+enc-2nd-layernorm: current_extra_size = 18.0= prev_extra_size 6.0+ sum_output_extra_size 12.0- sum_input_extra_size 0
+enc-attention-dropout: current_extra_size = 24.0= prev_extra_size 24.0+ sum_output_extra_size 0- sum_input_extra_size 0
+enc-attention-context: current_extra_size = 18.0= prev_extra_size 24.0+ sum_output_extra_size 0- sum_input_extra_size 6.0
+enc-MLP-GEMM-1: current_extra_size = 18.00390625= prev_extra_size 18.0+ sum_output_extra_size 0.00390625- sum_input_extra_size 0
+enc-MLP-gelu: current_extra_size = 18.0= prev_extra_size 18.00390625+ sum_output_extra_size 0- sum_input_extra_size 0.00390625
+enc-attention-dense: current_extra_size = 18.001953125= prev_extra_size 18.0+ sum_output_extra_size 0.001953125- sum_input_extra_size 0
+enc-post-attention-dropout: current_extra_size = 6.0= prev_extra_size 18.001953125+ sum_output_extra_size 0- sum_input_extra_size 12.001953125
+enc-MLP-GEMM-2: current_extra_size = 18.001953125= prev_extra_size 18.0+ sum_output_extra_size 0.001953125- sum_input_extra_size 0
+enc-post-MLP-dropout: current_extra_size = 6.0= prev_extra_size 18.001953125+ sum_output_extra_size 0- sum_input_extra_size 12.001953125
+enc-2nd-layernorm: current_extra_size = 18.0= prev_extra_size 6.0+ sum_output_extra_size 12.0- sum_input_extra_size 0
+final-layernorm: current_extra_size = 6.0= prev_extra_size 6.0+ sum_output_extra_size 0- sum_input_extra_size 0
+enc-MLP-GEMM-1: current_extra_size = 18.00390625= prev_extra_size 18.0+ sum_output_extra_size 0.00390625- sum_input_extra_size 0
+enc-MLP-gelu: current_extra_size = 18.0= prev_extra_size 18.00390625+ sum_output_extra_size 0- sum_input_extra_size 0.00390625
+gpt-post-process: current_extra_size = 6.0= prev_extra_size 6.0+ sum_output_extra_size 0- sum_input_extra_size 0
+enc-MLP-GEMM-2: current_extra_size = 18.001953125= prev_extra_size 18.0+ sum_output_extra_size 0.001953125- sum_input_extra_size 0
+enc-post-MLP-dropout: current_extra_size = 6.0= prev_extra_size 18.001953125+ sum_output_extra_size 0- sum_input_extra_size 12.001953125
+final-layernorm: current_extra_size = 6.0= prev_extra_size 6.0+ sum_output_extra_size 0- sum_input_extra_size 0
+gpt-post-process: current_extra_size = 6.0= prev_extra_size 6.0+ sum_output_extra_size 0- sum_input_extra_size 0
+working on encoder-embedding, mbs = 3, tp = 2, algo = 1 ... Hit identical op in cache!!!
+working on enc-1st-layernorm, mbs = 3, tp = 2, algo = 1 ... Hit identical op in cache!!!
+working on enc-attention-qkv, mbs = 3, tp = 2, algo = 1 ... 
+[results] enc-attention-qkv: fwd_compute = 3236.42 us, bwd_compute = 506.02 us, fwd_allocated = 36.0 MB, fwd_reserved = 36.0 MB, bwd_reserved = 216.0 MB.
+[results] enc-attention-qkv: fwd_compute = 3236.78 us, bwd_compute = 508.28 us, fwd_allocated = 36.0 MB, fwd_reserved = 36.0 MB, bwd_reserved = 216.0 MB.
+working on enc-attention-score, mbs = 3, tp = 2, algo = 1 ... Hit identical op in cache!!!
+working on enc-attention-softmax, mbs = 3, tp = 2, algo = 1 ... Hit identical op in cache!!!
+working on enc-attention-dropout, mbs = 3, tp = 2, algo = 1 ... Hit identical op in cache!!!
+working on enc-attention-context, mbs = 3, tp = 2, algo = 1 ... Hit identical op in cache!!!
+working on enc-attention-dense, mbs = 3, tp = 2, algo = 1 ... 
+[results] enc-attention-dense: fwd_compute = 1113.02 us, bwd_compute = 365.51 us, fwd_allocated = 12.0 MB, fwd_reserved = 0.0 MB, bwd_reserved = 58.0 MB.
+working on enc-post-attention-dropout, mbs = 3, tp = 2, algo = 1 ... Hit identical op in cache!!!
+working on enc-2nd-layernorm, mbs = 3, tp = 2, algo = 1 ... Hit identical op in cache!!!
+working on enc-MLP-GEMM-1, mbs = 3, tp = 2, algo = 1 ... 
+[results] enc-attention-dense: fwd_compute = 1113.04 us, bwd_compute = 370.07 us, fwd_allocated = 12.0 MB, fwd_reserved = 0.0 MB, bwd_reserved = 58.0 MB.
+[results] enc-MLP-GEMM-1: fwd_compute = 133.67 us, bwd_compute = 1663.14 us, fwd_allocated = 24.0 MB, fwd_reserved = 0.0 MB, bwd_reserved = 84.0 MB.
+[results] enc-MLP-GEMM-1: fwd_compute = 132.43 us, bwd_compute = 1659.91 us, fwd_allocated = 24.0 MB, fwd_reserved = 0.0 MB, bwd_reserved = 84.0 MB.
+working on enc-MLP-gelu, mbs = 3, tp = 2, algo = 1 ... Hit identical op in cache!!!
+working on enc-MLP-GEMM-2, mbs = 3, tp = 2, algo = 1 ... 
+[results] enc-MLP-GEMM-2: fwd_compute = 1193.38 us, bwd_compute = 319.96 us, fwd_allocated = 12.0 MB, fwd_reserved = 0.0 MB, bwd_reserved = 60.0 MB.
+[results] enc-MLP-GEMM-2: fwd_compute = 1193.35 us, bwd_compute = 570.34 us, fwd_allocated = 12.0 MB, fwd_reserved = 0.0 MB, bwd_reserved = 60.0 MB.
+working on enc-post-MLP-dropout, mbs = 3, tp = 2, algo = 1 ... Hit identical op in cache!!!
+working on final-layernorm, mbs = 3, tp = 2, algo = 1 ... Hit identical op in cache!!!
+working on gpt-post-process, mbs = 3, tp = 2, algo = 1 ... Hit identical op in cache!!!
+====== PROFILING RESULTS (gpt_350M, mbs = 3, tp = 2, algo = 1) ======
+encoder-embedding: current_extra_size = 0= prev_extra_size 0+ sum_output_extra_size 0- sum_input_extra_size 0
+enc-1st-layernorm: current_extra_size = 20.0= prev_extra_size 0+ sum_output_extra_size 20.0- sum_input_extra_size 0
+enc-attention-qkv: current_extra_size = 30.0= prev_extra_size 20.0+ sum_output_extra_size 10.0- sum_input_extra_size 0
+enc-attention-score: current_extra_size = 30.0= prev_extra_size 30.0+ sum_output_extra_size 0- sum_input_extra_size 0
+enc-attention-softmax: current_extra_size = 30.0= prev_extra_size 30.0+ sum_output_extra_size 0- sum_input_extra_size 0
+enc-attention-dropout: current_extra_size = 30.0= prev_extra_size 30.0+ sum_output_extra_size 0- sum_input_extra_size 0
+enc-attention-context: current_extra_size = 20.0= prev_extra_size 30.0+ sum_output_extra_size 0- sum_input_extra_size 10.0
+enc-attention-dense: current_extra_size = 20.001953125= prev_extra_size 20.0+ sum_output_extra_size 0.001953125- sum_input_extra_size 0
+enc-post-attention-dropout: current_extra_size = 0.0= prev_extra_size 20.001953125+ sum_output_extra_size 0- sum_input_extra_size 20.001953125
+enc-2nd-layernorm: current_extra_size = 20.0= prev_extra_size 0.0+ sum_output_extra_size 20.0- sum_input_extra_size 0
+enc-MLP-GEMM-1: current_extra_size = 20.00390625= prev_extra_size 20.0+ sum_output_extra_size 0.00390625- sum_input_extra_size 0
+enc-MLP-gelu: current_extra_size = 20.0= prev_extra_size 20.00390625+ sum_output_extra_size 0- sum_input_extra_size 0.00390625
+enc-MLP-GEMM-2: current_extra_size = 20.001953125= prev_extra_size 20.0+ sum_output_extra_size 0.001953125- sum_input_extra_size 0
+enc-post-MLP-dropout: current_extra_size = 0.0= prev_extra_size 20.001953125+ sum_output_extra_size 0- sum_input_extra_size 20.001953125
+final-layernorm: current_extra_size = 0.0= prev_extra_size 0.0+ sum_output_extra_size 0- sum_input_extra_size 0
+gpt-post-process: current_extra_size = 0.0= prev_extra_size 0.0+ sum_output_extra_size 0- sum_input_extra_size 0
+encoder-embedding: current_extra_size = 0= prev_extra_size 0+ sum_output_extra_size 0- sum_input_extra_size 0
+enc-1st-layernorm: current_extra_size = 20.0= prev_extra_size 0+ sum_output_extra_size 20.0- sum_input_extra_size 0
+enc-attention-qkv: current_extra_size = 30.0= prev_extra_size 20.0+ sum_output_extra_size 10.0- sum_input_extra_size 0
+enc-attention-score: current_extra_size = 30.0= prev_extra_size 30.0+ sum_output_extra_size 0- sum_input_extra_size 0
+enc-attention-softmax: current_extra_size = 30.0= prev_extra_size 30.0+ sum_output_extra_size 0- sum_input_extra_size 0
+enc-attention-dropout: current_extra_size = 30.0= prev_extra_size 30.0+ sum_output_extra_size 0- sum_input_extra_size 0
+enc-attention-context: current_extra_size = 20.0= prev_extra_size 30.0+ sum_output_extra_size 0- sum_input_extra_size 10.0
+enc-attention-dense: current_extra_size = 20.001953125= prev_extra_size 20.0+ sum_output_extra_size 0.001953125- sum_input_extra_size 0
+enc-post-attention-dropout: current_extra_size = 0.0= prev_extra_size 20.001953125+ sum_output_extra_size 0- sum_input_extra_size 20.001953125
+enc-2nd-layernorm: current_extra_size = 20.0= prev_extra_size 0.0+ sum_output_extra_size 20.0- sum_input_extra_size 0
+enc-MLP-GEMM-1: current_extra_size = 20.00390625= prev_extra_size 20.0+ sum_output_extra_size 0.00390625- sum_input_extra_size 0
+enc-MLP-gelu: current_extra_size = 20.0= prev_extra_size 20.00390625+ sum_output_extra_size 0- sum_input_extra_size 0.00390625
+enc-MLP-GEMM-2: current_extra_size = 20.001953125= prev_extra_size 20.0+ sum_output_extra_size 0.001953125- sum_input_extra_size 0
+enc-post-MLP-dropout: current_extra_size = 0.0= prev_extra_size 20.001953125+ sum_output_extra_size 0- sum_input_extra_size 20.001953125
+final-layernorm: current_extra_size = 0.0= prev_extra_size 0.0+ sum_output_extra_size 0- sum_input_extra_size 0
+gpt-post-process: current_extra_size = 0.0= prev_extra_size 0.0+ sum_output_extra_size 0- sum_input_extra_size 0
+working on encoder-embedding, mbs = 5, tp = 2, algo = 0 ... 
+[results] encoder-embedding: fwd_compute = 1983.59 us, bwd_compute = 1059.63 us, fwd_allocated = 30.1 MB, fwd_reserved = 39.9 MB, bwd_reserved = 130.0 MB.
+[results] encoder-embedding: fwd_compute = 1983.59 us, bwd_compute = 1044.88 us, fwd_allocated = 30.1 MB, fwd_reserved = 59.9 MB, bwd_reserved = 130.0 MB.
+working on enc-1st-layernorm, mbs = 5, tp = 2, algo = 0 ... 
+[results] enc-1st-layernorm: fwd_compute = 51.11 us, bwd_compute = 198.89 us, fwd_allocated = 20.1 MB, fwd_reserved = 0.0 MB, bwd_reserved = 160.0 MB.
+working on enc-attention-qkv, mbs = 5, tp = 2, algo = 0 ... 
+[results] enc-1st-layernorm: fwd_compute = 51.46 us, bwd_compute = 290.96 us, fwd_allocated = 20.1 MB, fwd_reserved = 0.0 MB, bwd_reserved = 160.0 MB.
+[results] enc-attention-qkv: fwd_compute = 230.41 us, bwd_compute = 2395.29 us, fwd_allocated = 30.0 MB, fwd_reserved = 20.0 MB, bwd_reserved = 218.0 MB.
+working on enc-attention-score, mbs = 5, tp = 2, algo = 0 ... 
+[results] enc-attention-qkv: fwd_compute = 232.80 us, bwd_compute = 2396.23 us, fwd_allocated = 30.0 MB, fwd_reserved = 20.0 MB, bwd_reserved = 218.0 MB.
+[results] enc-attention-score: fwd_compute = 354.59 us, bwd_compute = 505.28 us, fwd_allocated = 320.0 MB, fwd_reserved = 320.0 MB, bwd_reserved = 670.0 MB.
+working on enc-attention-softmax, mbs = 5, tp = 2, algo = 0 ... 
+[results] enc-attention-score: fwd_compute = 354.75 us, bwd_compute = 511.49 us, fwd_allocated = 320.0 MB, fwd_reserved = 320.0 MB, bwd_reserved = 670.0 MB.
+[results] enc-attention-softmax: fwd_compute = 386.34 us, bwd_compute = 539.67 us, fwd_allocated = 320.0 MB, fwd_reserved = 0.0 MB, bwd_reserved = 960.0 MB.
+working on enc-attention-dropout, mbs = 5, tp = 2, algo = 0 ... 
+[results] enc-attention-softmax: fwd_compute = 385.72 us, bwd_compute = 539.24 us, fwd_allocated = 320.0 MB, fwd_reserved = 0.0 MB, bwd_reserved = 960.0 MB.
+[results] enc-attention-dropout: fwd_compute = 587.64 us, bwd_compute = 489.83 us, fwd_allocated = 480.0 MB, fwd_reserved = 0.0 MB, bwd_reserved = 1280.0 MB.
+[results] enc-attention-dropout: fwd_compute = 591.50 us, bwd_compute = 490.74 us, fwd_allocated = 480.0 MB, fwd_reserved = 0.0 MB, bwd_reserved = 1280.0 MB.
+working on enc-attention-context, mbs = 5, tp = 2, algo = 0 ... 
+[results] enc-attention-context: fwd_compute = 267.61 us, bwd_compute = 611.34 us, fwd_allocated = 10.0 MB, fwd_reserved = 10.0 MB, bwd_reserved = 350.0 MB.
+[results] enc-attention-context: fwd_compute = 267.92 us, bwd_compute = 628.08 us, fwd_allocated = 10.0 MB, fwd_reserved = 10.0 MB, bwd_reserved = 350.0 MB.
+working on enc-attention-dense, mbs = 5, tp = 2, algo = 0 ... 
+[results] enc-attention-dense: fwd_compute = 1756.35 us, bwd_compute = 283.36 us, fwd_allocated = 20.0 MB, fwd_reserved = 0.0 MB, bwd_reserved = 72.0 MB.
+working on enc-post-attention-dropout, mbs = 5, tp = 2, algo = 0 ... 
+[results] enc-attention-dense: fwd_compute = 1756.38 us, bwd_compute = 376.61 us, fwd_allocated = 20.0 MB, fwd_reserved = 0.0 MB, bwd_reserved = 72.0 MB.
+[results] enc-post-attention-dropout: fwd_compute = 129.34 us, bwd_compute = 148.95 us, fwd_allocated = 30.0 MB, fwd_reserved = 20.0 MB, bwd_reserved = 160.0 MB.
+[results] enc-post-attention-dropout: fwd_compute = 127.92 us, bwd_compute = 178.83 us, fwd_allocated = 30.0 MB, fwd_reserved = 20.0 MB, bwd_reserved = 160.0 MB.
+working on enc-2nd-layernorm, mbs = 5, tp = 2, algo = 0 ... 
+[results] enc-2nd-layernorm: fwd_compute = 51.06 us, bwd_compute = 407.62 us, fwd_allocated = 20.1 MB, fwd_reserved = 0.0 MB, bwd_reserved = 160.0 MB.
+[results] enc-2nd-layernorm: fwd_compute = 51.08 us, bwd_compute = 358.08 us, fwd_allocated = 20.1 MB, fwd_reserved = 0.0 MB, bwd_reserved = 160.0 MB.
+working on enc-MLP-GEMM-1, mbs = 5, tp = 2, algo = 0 ... 
+[results] enc-MLP-GEMM-1: fwd_compute = 199.17 us, bwd_compute = 2405.30 us, fwd_allocated = 40.0 MB, fwd_reserved = 0.0 MB, bwd_reserved = 140.0 MB.
+working on enc-MLP-gelu, mbs = 5, tp = 2, algo = 0 ... 
+[results] enc-MLP-GEMM-1: fwd_compute = 200.72 us, bwd_compute = 2406.85 us, fwd_allocated = 40.0 MB, fwd_reserved = 0.0 MB, bwd_reserved = 140.0 MB.
+[results] enc-MLP-gelu: fwd_compute = 72.12 us, bwd_compute = 190.72 us, fwd_allocated = 40.0 MB, fwd_reserved = 0.0 MB, bwd_reserved = 268.0 MB.
+[results] enc-MLP-gelu: fwd_compute = 75.23 us, bwd_compute = 190.28 us, fwd_allocated = 40.0 MB, fwd_reserved = 0.0 MB, bwd_reserved = 268.0 MB.
+working on enc-MLP-GEMM-2, mbs = 5, tp = 2, algo = 0 ... 
+[results] enc-MLP-GEMM-2: fwd_compute = 1898.99 us, bwd_compute = 448.94 us, fwd_allocated = 20.0 MB, fwd_reserved = 0.0 MB, bwd_reserved = 100.0 MB.
+[results] enc-MLP-GEMM-2: fwd_compute = 1899.28 us, bwd_compute = 421.32 us, fwd_allocated = 20.0 MB, fwd_reserved = 0.0 MB, bwd_reserved = 100.0 MB.
+working on enc-post-MLP-dropout, mbs = 5, tp = 2, algo = 0 ... 
+[results] enc-post-MLP-dropout: fwd_compute = 127.68 us, bwd_compute = 153.93 us, fwd_allocated = 30.0 MB, fwd_reserved = 20.0 MB, bwd_reserved = 160.0 MB.
+[results] enc-post-MLP-dropout: fwd_compute = 127.26 us, bwd_compute = 265.87 us, fwd_allocated = 30.0 MB, fwd_reserved = 20.0 MB, bwd_reserved = 160.0 MB.
+working on final-layernorm, mbs = 5, tp = 2, algo = 0 ... 
+[results] final-layernorm: fwd_compute = 98.98 us, bwd_compute = 754.43 us, fwd_allocated = 40.1 MB, fwd_reserved = 0.0 MB, bwd_reserved = 80.0 MB.
+working on gpt-post-process, mbs = 5, tp = 2, algo = 0 ... 
+[results] final-layernorm: fwd_compute = 99.16 us, bwd_compute = 774.28 us, fwd_allocated = 40.1 MB, fwd_reserved = 0.0 MB, bwd_reserved = 80.0 MB.
+[results] gpt-post-process: fwd_compute = 8738.99 us, bwd_compute = 8380.48 us, fwd_allocated = 1000.1 MB, fwd_reserved = 499.9 MB, bwd_reserved = 0.0 MB.
+[results] gpt-post-process: fwd_compute = 8724.62 us, bwd_compute = 8394.49 us, fwd_allocated = 1000.1 MB, fwd_reserved = 499.9 MB, bwd_reserved = 0.0 MB.
+====== PROFILING RESULTS (gpt_350M, mbs = 5, tp = 2, algo = 0) ======
+encoder-embedding: current_extra_size = 0= prev_extra_size 0+ sum_output_extra_size 0- sum_input_extra_size 0
+enc-1st-layernorm: current_extra_size = 20.0= prev_extra_size 0+ sum_output_extra_size 20.0- sum_input_extra_size 0
+enc-attention-qkv: current_extra_size = 40.0= prev_extra_size 20.0+ sum_output_extra_size 20.0- sum_input_extra_size 0
+enc-attention-score: current_extra_size = 40.0= prev_extra_size 40.0+ sum_output_extra_size 0- sum_input_extra_size 0
+enc-attention-softmax: current_extra_size = 40.0= prev_extra_size 40.0+ sum_output_extra_size 0- sum_input_extra_size 0
+enc-attention-dropout: current_extra_size = 40.0= prev_extra_size 40.0+ sum_output_extra_size 0- sum_input_extra_size 0
+enc-attention-context: current_extra_size = 30.0= prev_extra_size 40.0+ sum_output_extra_size 0- sum_input_extra_size 10.0
+enc-attention-dense: current_extra_size = 30.001953125= prev_extra_size 30.0+ sum_output_extra_size 0.001953125- sum_input_extra_size 0
+enc-post-attention-dropout: current_extra_size = 10.0= prev_extra_size 30.001953125+ sum_output_extra_size 0- sum_input_extra_size 20.001953125
+encoder-embedding: current_extra_size = 0= prev_extra_size 0+ sum_output_extra_size 0- sum_input_extra_size 0
+enc-2nd-layernorm: current_extra_size = 30.0= prev_extra_size 10.0+ sum_output_extra_size 20.0- sum_input_extra_size 0
+enc-1st-layernorm: current_extra_size = 20.0= prev_extra_size 0+ sum_output_extra_size 20.0- sum_input_extra_size 0
+enc-MLP-GEMM-1: current_extra_size = 30.00390625= prev_extra_size 30.0+ sum_output_extra_size 0.00390625- sum_input_extra_size 0
+enc-MLP-gelu: current_extra_size = 30.0= prev_extra_size 30.00390625+ sum_output_extra_size 0- sum_input_extra_size 0.00390625
+enc-attention-qkv: current_extra_size = 40.0= prev_extra_size 20.0+ sum_output_extra_size 20.0- sum_input_extra_size 0
+enc-MLP-GEMM-2: current_extra_size = 30.001953125= prev_extra_size 30.0+ sum_output_extra_size 0.001953125- sum_input_extra_size 0
+enc-attention-score: current_extra_size = 40.0= prev_extra_size 40.0+ sum_output_extra_size 0- sum_input_extra_size 0
+enc-post-MLP-dropout: current_extra_size = 10.0= prev_extra_size 30.001953125+ sum_output_extra_size 0- sum_input_extra_size 20.001953125
+enc-attention-softmax: current_extra_size = 40.0= prev_extra_size 40.0+ sum_output_extra_size 0- sum_input_extra_size 0
+final-layernorm: current_extra_size = 10.0= prev_extra_size 10.0+ sum_output_extra_size 0- sum_input_extra_size 0
+enc-attention-dropout: current_extra_size = 40.0= prev_extra_size 40.0+ sum_output_extra_size 0- sum_input_extra_size 0
+enc-attention-context: current_extra_size = 30.0= prev_extra_size 40.0+ sum_output_extra_size 0- sum_input_extra_size 10.0
+gpt-post-process: current_extra_size = 10.0= prev_extra_size 10.0+ sum_output_extra_size 0- sum_input_extra_size 0
+enc-attention-dense: current_extra_size = 30.001953125= prev_extra_size 30.0+ sum_output_extra_size 0.001953125- sum_input_extra_size 0
+enc-post-attention-dropout: current_extra_size = 10.0= prev_extra_size 30.001953125+ sum_output_extra_size 0- sum_input_extra_size 20.001953125
+enc-2nd-layernorm: current_extra_size = 30.0= prev_extra_size 10.0+ sum_output_extra_size 20.0- sum_input_extra_size 0
+enc-MLP-GEMM-1: current_extra_size = 30.00390625= prev_extra_size 30.0+ sum_output_extra_size 0.00390625- sum_input_extra_size 0
+enc-MLP-gelu: current_extra_size = 30.0= prev_extra_size 30.00390625+ sum_output_extra_size 0- sum_input_extra_size 0.00390625
+enc-MLP-GEMM-2: current_extra_size = 30.001953125= prev_extra_size 30.0+ sum_output_extra_size 0.001953125- sum_input_extra_size 0
+enc-post-MLP-dropout: current_extra_size = 10.0= prev_extra_size 30.001953125+ sum_output_extra_size 0- sum_input_extra_size 20.001953125
+final-layernorm: current_extra_size = 10.0= prev_extra_size 10.0+ sum_output_extra_size 0- sum_input_extra_size 0
+gpt-post-process: current_extra_size = 10.0= prev_extra_size 10.0+ sum_output_extra_size 0- sum_input_extra_size 0
+working on encoder-embedding, mbs = 5, tp = 2, algo = 1 ... Hit identical op in cache!!!
+working on enc-1st-layernorm, mbs = 5, tp = 2, algo = 1 ... Hit identical op in cache!!!
+working on enc-attention-qkv, mbs = 5, tp = 2, algo = 1 ... 
+[results] enc-attention-qkv: fwd_compute = 5281.88 us, bwd_compute = 688.05 us, fwd_allocated = 60.0 MB, fwd_reserved = 60.0 MB, bwd_reserved = 288.0 MB.
+[results] enc-attention-qkv: fwd_compute = 5282.78 us, bwd_compute = 622.25 us, fwd_allocated = 60.0 MB, fwd_reserved = 60.0 MB, bwd_reserved = 288.0 MB.
+working on enc-attention-score, mbs = 5, tp = 2, algo = 1 ... Hit identical op in cache!!!
+working on enc-attention-softmax, mbs = 5, tp = 2, algo = 1 ... Hit identical op in cache!!!
+working on enc-attention-dropout, mbs = 5, tp = 2, algo = 1 ... Hit identical op in cache!!!
+working on enc-attention-context, mbs = 5, tp = 2, algo = 1 ... Hit identical op in cache!!!
+working on enc-attention-dense, mbs = 5, tp = 2, algo = 1 ... 
+[results] enc-attention-dense: fwd_compute = 1750.79 us, bwd_compute = 404.40 us, fwd_allocated = 20.0 MB, fwd_reserved = 0.0 MB, bwd_reserved = 72.0 MB.
+[results] enc-attention-dense: fwd_compute = 1750.79 us, bwd_compute = 406.47 us, fwd_allocated = 20.0 MB, fwd_reserved = 0.0 MB, bwd_reserved = 72.0 MB.
+working on enc-post-attention-dropout, mbs = 5, tp = 2, algo = 1 ... Hit identical op in cache!!!
+working on enc-2nd-layernorm, mbs = 5, tp = 2, algo = 1 ... Hit identical op in cache!!!
+working on enc-MLP-GEMM-1, mbs = 5, tp = 2, algo = 1 ... 
+[results] enc-MLP-GEMM-1: fwd_compute = 201.40 us, bwd_compute = 2367.53 us, fwd_allocated = 40.0 MB, fwd_reserved = 0.0 MB, bwd_reserved = 140.0 MB.
+[results] enc-MLP-GEMM-1: fwd_compute = 199.23 us, bwd_compute = 2367.47 us, fwd_allocated = 40.0 MB, fwd_reserved = 0.0 MB, bwd_reserved = 140.0 MB.
+working on enc-MLP-gelu, mbs = 5, tp = 2, algo = 1 ... Hit identical op in cache!!!
+working on enc-MLP-GEMM-2, mbs = 5, tp = 2, algo = 1 ... 
+[results] enc-MLP-GEMM-2: fwd_compute = 1898.77 us, bwd_compute = 411.59 us, fwd_allocated = 20.0 MB, fwd_reserved = 0.0 MB, bwd_reserved = 100.0 MB.
+encoder-embedding: current_extra_size = 0= prev_extra_size 0+ sum_output_extra_size 0- sum_input_extra_size 0
+enc-1st-layernorm: current_extra_size = 24.0= prev_extra_size 0+ sum_output_extra_size 24.0- sum_input_extra_size 0
+enc-attention-qkv: current_extra_size = 36.0= prev_extra_size 24.0+ sum_output_extra_size 12.0- sum_input_extra_size 0
+enc-attention-score: current_extra_size = 36.0= prev_extra_size 36.0+ sum_output_extra_size 0- sum_input_extra_size 0
+enc-attention-softmax: current_extra_size = 36.0= prev_extra_size 36.0+ sum_output_extra_size 0- sum_input_extra_size 0
+enc-attention-dropout: current_extra_size = 36.0= prev_extra_size 36.0+ sum_output_extra_size 0- sum_input_extra_size 0
+enc-attention-context: current_extra_size = 24.0= prev_extra_size 36.0+ sum_output_extra_size 0- sum_input_extra_size 12.0
+enc-attention-dense: current_extra_size = 24.001953125= prev_extra_size 24.0+ sum_output_extra_size 0.001953125- sum_input_extra_size 0
+enc-post-attention-dropout: current_extra_size = 0.0= prev_extra_size 24.001953125+ sum_output_extra_size 0- sum_input_extra_size 24.001953125
+enc-2nd-layernorm: current_extra_size = 24.0= prev_extra_size 0.0+ sum_output_extra_size 24.0- sum_input_extra_size 0
+enc-MLP-GEMM-1: current_extra_size = 24.00390625= prev_extra_size 24.0+ sum_output_extra_size 0.00390625- sum_input_extra_size 0
+enc-MLP-gelu: current_extra_size = 24.0= prev_extra_size 24.00390625+ sum_output_extra_size 0- sum_input_extra_size 0.00390625
+enc-MLP-GEMM-2: current_extra_size = 24.001953125= prev_extra_size 24.0+ sum_output_extra_size 0.001953125- sum_input_extra_size 0
+enc-post-MLP-dropout: current_extra_size = 0.0= prev_extra_size 24.001953125+ sum_output_extra_size 0- sum_input_extra_size 24.001953125
+final-layernorm: current_extra_size = 0.0= prev_extra_size 0.0+ sum_output_extra_size 0- sum_input_extra_size 0
+gpt-post-process: current_extra_size = 0.0= prev_extra_size 0.0+ sum_output_extra_size 0- sum_input_extra_size 0
+[results] enc-MLP-GEMM-2: fwd_compute = 1899.30 us, bwd_compute = 409.23 us, fwd_allocated = 20.0 MB, fwd_reserved = 0.0 MB, bwd_reserved = 100.0 MB.
+working on enc-post-MLP-dropout, mbs = 5, tp = 2, algo = 1 ... Hit identical op in cache!!!
+working on final-layernorm, mbs = 5, tp = 2, algo = 1 ... Hit identical op in cache!!!
+working on gpt-post-process, mbs = 5, tp = 2, algo = 1 ... Hit identical op in cache!!!
+====== PROFILING RESULTS (gpt_350M, mbs = 5, tp = 2, algo = 1) ======
+encoder-embedding: current_extra_size = 0= prev_extra_size 0+ sum_output_extra_size 0- sum_input_extra_size 0
+enc-1st-layernorm: current_extra_size = 24.0= prev_extra_size 0+ sum_output_extra_size 24.0- sum_input_extra_size 0
+enc-attention-qkv: current_extra_size = 36.0= prev_extra_size 24.0+ sum_output_extra_size 12.0- sum_input_extra_size 0
+enc-attention-score: current_extra_size = 36.0= prev_extra_size 36.0+ sum_output_extra_size 0- sum_input_extra_size 0
+enc-attention-softmax: current_extra_size = 36.0= prev_extra_size 36.0+ sum_output_extra_size 0- sum_input_extra_size 0
+enc-attention-dropout: current_extra_size = 36.0= prev_extra_size 36.0+ sum_output_extra_size 0- sum_input_extra_size 0
+enc-attention-context: current_extra_size = 24.0= prev_extra_size 36.0+ sum_output_extra_size 0- sum_input_extra_size 12.0
+enc-attention-dense: current_extra_size = 24.001953125= prev_extra_size 24.0+ sum_output_extra_size 0.001953125- sum_input_extra_size 0
+enc-post-attention-dropout: current_extra_size = 0.0= prev_extra_size 24.001953125+ sum_output_extra_size 0- sum_input_extra_size 24.001953125
+enc-2nd-layernorm: current_extra_size = 24.0= prev_extra_size 0.0+ sum_output_extra_size 24.0- sum_input_extra_size 0
+enc-MLP-GEMM-1: current_extra_size = 24.00390625= prev_extra_size 24.0+ sum_output_extra_size 0.00390625- sum_input_extra_size 0
+enc-MLP-gelu: current_extra_size = 24.0= prev_extra_size 24.00390625+ sum_output_extra_size 0- sum_input_extra_size 0.00390625
+enc-MLP-GEMM-2: current_extra_size = 24.001953125= prev_extra_size 24.0+ sum_output_extra_size 0.001953125- sum_input_extra_size 0
+enc-post-MLP-dropout: current_extra_size = 0.0= prev_extra_size 24.001953125+ sum_output_extra_size 0- sum_input_extra_size 24.001953125
+final-layernorm: current_extra_size = 0.0= prev_extra_size 0.0+ sum_output_extra_size 0- sum_input_extra_size 0
+gpt-post-process: current_extra_size = 0.0= prev_extra_size 0.0+ sum_output_extra_size 0- sum_input_extra_size 0
+working on encoder-embedding, mbs = 6, tp = 2, algo = 0 ... 
+[results] encoder-embedding: fwd_compute = 2381.13 us, bwd_compute = 1185.91 us, fwd_allocated = 36.1 MB, fwd_reserved = 35.9 MB, bwd_reserved = 146.0 MB.
+[results] encoder-embedding: fwd_compute = 2382.37 us, bwd_compute = 1177.17 us, fwd_allocated = 36.1 MB, fwd_reserved = 35.9 MB, bwd_reserved = 146.0 MB.
+working on enc-1st-layernorm, mbs = 6, tp = 2, algo = 0 ... 
+[results] enc-1st-layernorm: fwd_compute = 59.84 us, bwd_compute = 364.14 us, fwd_allocated = 24.1 MB, fwd_reserved = 0.0 MB, bwd_reserved = 192.0 MB.
+[results] enc-1st-layernorm: fwd_compute = 59.32 us, bwd_compute = 403.88 us, fwd_allocated = 24.1 MB, fwd_reserved = 0.0 MB, bwd_reserved = 192.0 MB.
+working on enc-attention-qkv, mbs = 6, tp = 2, algo = 0 ... 
+[results] enc-attention-qkv: fwd_compute = 277.83 us, bwd_compute = 2839.18 us, fwd_allocated = 36.0 MB, fwd_reserved = 24.0 MB, bwd_reserved = 240.0 MB.
+[results] enc-attention-qkv: fwd_compute = 274.82 us, bwd_compute = 2840.43 us, fwd_allocated = 36.0 MB, fwd_reserved = 24.0 MB, bwd_reserved = 240.0 MB.
+working on enc-attention-score, mbs = 6, tp = 2, algo = 0 ... 
+[results] enc-attention-score: fwd_compute = 422.79 us, bwd_compute = 581.58 us, fwd_allocated = 384.0 MB, fwd_reserved = 384.0 MB, bwd_reserved = 804.0 MB.
+[results] enc-attention-score: fwd_compute = 425.56 us, bwd_compute = 598.56 us, fwd_allocated = 384.0 MB, fwd_reserved = 384.0 MB, bwd_reserved = 804.0 MB.
+working on enc-attention-softmax, mbs = 6, tp = 2, algo = 0 ... 
+[results] enc-attention-softmax: fwd_compute = 460.45 us, bwd_compute = 641.39 us, fwd_allocated = 384.0 MB, fwd_reserved = 0.0 MB, bwd_reserved = 1152.0 MB.
+[results] enc-attention-softmax: fwd_compute = 460.93 us, bwd_compute = 641.82 us, fwd_allocated = 384.0 MB, fwd_reserved = 0.0 MB, bwd_reserved = 1152.0 MB.
+working on enc-attention-dropout, mbs = 6, tp = 2, algo = 0 ... 
+[results] enc-attention-dropout: fwd_compute = 699.23 us, bwd_compute = 585.00 us, fwd_allocated = 576.0 MB, fwd_reserved = 0.0 MB, bwd_reserved = 1536.0 MB.
+[results] enc-attention-dropout: fwd_compute = 703.58 us, bwd_compute = 584.99 us, fwd_allocated = 576.0 MB, fwd_reserved = 0.0 MB, bwd_reserved = 1536.0 MB.
+working on enc-attention-context, mbs = 6, tp = 2, algo = 0 ... 
+[results] enc-attention-context: fwd_compute = 319.32 us, bwd_compute = 719.73 us, fwd_allocated = 12.0 MB, fwd_reserved = 12.0 MB, bwd_reserved = 420.0 MB.
+working on enc-attention-dense, mbs = 6, tp = 2, algo = 0 ... 
+[results] enc-attention-context: fwd_compute = 318.41 us, bwd_compute = 709.64 us, fwd_allocated = 12.0 MB, fwd_reserved = 12.0 MB, bwd_reserved = 420.0 MB.
+[results] enc-attention-dense: fwd_compute = 2093.44 us, bwd_compute = 330.14 us, fwd_allocated = 24.0 MB, fwd_reserved = 0.0 MB, bwd_reserved = 86.0 MB.
+working on enc-post-attention-dropout, mbs = 6, tp = 2, algo = 0 ... 
+[results] enc-attention-dense: fwd_compute = 2092.57 us, bwd_compute = 260.17 us, fwd_allocated = 24.0 MB, fwd_reserved = 0.0 MB, bwd_reserved = 86.0 MB.
+[results] enc-post-attention-dropout: fwd_compute = 154.11 us, bwd_compute = 175.61 us, fwd_allocated = 36.0 MB, fwd_reserved = 24.0 MB, bwd_reserved = 192.0 MB.
+working on enc-2nd-layernorm, mbs = 6, tp = 2, algo = 0 ... 
+[results] enc-post-attention-dropout: fwd_compute = 155.38 us, bwd_compute = 259.95 us, fwd_allocated = 36.0 MB, fwd_reserved = 24.0 MB, bwd_reserved = 192.0 MB.
+[results] enc-2nd-layernorm: fwd_compute = 60.06 us, bwd_compute = 196.35 us, fwd_allocated = 24.1 MB, fwd_reserved = 0.0 MB, bwd_reserved = 192.0 MB.
+[results] enc-2nd-layernorm: fwd_compute = 59.64 us, bwd_compute = 333.89 us, fwd_allocated = 24.1 MB, fwd_reserved = 0.0 MB, bwd_reserved = 192.0 MB.
+working on enc-MLP-GEMM-1, mbs = 6, tp = 2, algo = 0 ... 
+[results] enc-MLP-GEMM-1: fwd_compute = 245.27 us, bwd_compute = 2818.45 us, fwd_allocated = 48.0 MB, fwd_reserved = 0.0 MB, bwd_reserved = 168.0 MB.
+[results] enc-MLP-GEMM-1: fwd_compute = 243.71 us, bwd_compute = 2819.98 us, fwd_allocated = 48.0 MB, fwd_reserved = 0.0 MB, bwd_reserved = 168.0 MB.
+working on enc-MLP-gelu, mbs = 6, tp = 2, algo = 0 ... 
+[results] enc-MLP-gelu: fwd_compute = 84.81 us, bwd_compute = 215.58 us, fwd_allocated = 48.0 MB, fwd_reserved = 0.0 MB, bwd_reserved = 300.0 MB.
+[results] enc-MLP-gelu: fwd_compute = 85.87 us, bwd_compute = 248.96 us, fwd_allocated = 48.0 MB, fwd_reserved = 0.0 MB, bwd_reserved = 300.0 MB.
+working on enc-MLP-GEMM-2, mbs = 6, tp = 2, algo = 0 ... 
+[results] enc-MLP-GEMM-2: fwd_compute = 2259.52 us, bwd_compute = 486.55 us, fwd_allocated = 24.0 MB, fwd_reserved = 0.0 MB, bwd_reserved = 120.0 MB.
+[results] enc-MLP-GEMM-2: fwd_compute = 2260.58 us, bwd_compute = 471.88 us, fwd_allocated = 24.0 MB, fwd_reserved = 0.0 MB, bwd_reserved = 120.0 MB.
+working on enc-post-MLP-dropout, mbs = 6, tp = 2, algo = 0 ... 
+[results] enc-post-MLP-dropout: fwd_compute = 150.54 us, bwd_compute = 234.85 us, fwd_allocated = 36.0 MB, fwd_reserved = 24.0 MB, bwd_reserved = 192.0 MB.
+[results] enc-post-MLP-dropout: fwd_compute = 151.89 us, bwd_compute = 333.65 us, fwd_allocated = 36.0 MB, fwd_reserved = 24.0 MB, bwd_reserved = 192.0 MB.
+working on final-layernorm, mbs = 6, tp = 2, algo = 0 ... 
+[results] final-layernorm: fwd_compute = 117.46 us, bwd_compute = 705.40 us, fwd_allocated = 48.1 MB, fwd_reserved = 0.0 MB, bwd_reserved = 96.0 MB.
+working on gpt-post-process, mbs = 6, tp = 2, algo = 0 ... 
+[results] final-layernorm: fwd_compute = 116.38 us, bwd_compute = 764.50 us, fwd_allocated = 48.1 MB, fwd_reserved = 0.0 MB, bwd_reserved = 96.0 MB.
+[results] gpt-post-process: fwd_compute = 10451.92 us, bwd_compute = 10079.46 us, fwd_allocated = 1200.2 MB, fwd_reserved = 599.8 MB, bwd_reserved = 0.0 MB.
+[results] gpt-post-process: fwd_compute = 10485.79 us, bwd_compute = 10060.00 us, fwd_allocated = 1200.2 MB, fwd_reserved = 599.8 MB, bwd_reserved = 0.0 MB.
+====== PROFILING RESULTS (gpt_350M, mbs = 6, tp = 2, algo = 0) ======
+encoder-embedding: current_extra_size = 0= prev_extra_size 0+ sum_output_extra_size 0- sum_input_extra_size 0
+enc-1st-layernorm: current_extra_size = 24.0= prev_extra_size 0+ sum_output_extra_size 24.0- sum_input_extra_size 0
+enc-attention-qkv: current_extra_size = 48.0= prev_extra_size 24.0+ sum_output_extra_size 24.0- sum_input_extra_size 0
+enc-attention-score: current_extra_size = 48.0= prev_extra_size 48.0+ sum_output_extra_size 0- sum_input_extra_size 0
+enc-attention-softmax: current_extra_size = 48.0= prev_extra_size 48.0+ sum_output_extra_size 0- sum_input_extra_size 0
+enc-attention-dropout: current_extra_size = 48.0= prev_extra_size 48.0+ sum_output_extra_size 0- sum_input_extra_size 0
+enc-attention-context: current_extra_size = 36.0= prev_extra_size 48.0+ sum_output_extra_size 0- sum_input_extra_size 12.0
+enc-attention-dense: current_extra_size = 36.001953125= prev_extra_size 36.0+ sum_output_extra_size 0.001953125- sum_input_extra_size 0
+enc-post-attention-dropout: current_extra_size = 12.0= prev_extra_size 36.001953125+ sum_output_extra_size 0- sum_input_extra_size 24.001953125
+enc-2nd-layernorm: current_extra_size = 36.0= prev_extra_size 12.0+ sum_output_extra_size 24.0- sum_input_extra_size 0
+enc-MLP-GEMM-1: current_extra_size = 36.00390625= prev_extra_size 36.0+ sum_output_extra_size 0.00390625- sum_input_extra_size 0
+enc-MLP-gelu: current_extra_size = 36.0= prev_extra_size 36.00390625+ sum_output_extra_size 0- sum_input_extra_size 0.00390625
+enc-MLP-GEMM-2: current_extra_size = 36.001953125= prev_extra_size 36.0+ sum_output_extra_size 0.001953125- sum_input_extra_size 0
+encoder-embedding: current_extra_size = 0= prev_extra_size 0+ sum_output_extra_size 0- sum_input_extra_size 0
+enc-post-MLP-dropout: current_extra_size = 12.0= prev_extra_size 36.001953125+ sum_output_extra_size 0- sum_input_extra_size 24.001953125
+final-layernorm: current_extra_size = 12.0= prev_extra_size 12.0+ sum_output_extra_size 0- sum_input_extra_size 0enc-1st-layernorm: current_extra_size = 24.0= prev_extra_size 0+ sum_output_extra_size 24.0- sum_input_extra_size 0
+
+gpt-post-process: current_extra_size = 12.0= prev_extra_size 12.0+ sum_output_extra_size 0- sum_input_extra_size 0
+enc-attention-qkv: current_extra_size = 48.0= prev_extra_size 24.0+ sum_output_extra_size 24.0- sum_input_extra_size 0
+enc-attention-score: current_extra_size = 48.0= prev_extra_size 48.0+ sum_output_extra_size 0- sum_input_extra_size 0
+enc-attention-softmax: current_extra_size = 48.0= prev_extra_size 48.0+ sum_output_extra_size 0- sum_input_extra_size 0
+enc-attention-dropout: current_extra_size = 48.0= prev_extra_size 48.0+ sum_output_extra_size 0- sum_input_extra_size 0
+enc-attention-context: current_extra_size = 36.0= prev_extra_size 48.0+ sum_output_extra_size 0- sum_input_extra_size 12.0
+enc-attention-dense: current_extra_size = 36.001953125= prev_extra_size 36.0+ sum_output_extra_size 0.001953125- sum_input_extra_size 0
+enc-post-attention-dropout: current_extra_size = 12.0= prev_extra_size 36.001953125+ sum_output_extra_size 0- sum_input_extra_size 24.001953125
+enc-2nd-layernorm: current_extra_size = 36.0= prev_extra_size 12.0+ sum_output_extra_size 24.0- sum_input_extra_size 0
+enc-MLP-GEMM-1: current_extra_size = 36.00390625= prev_extra_size 36.0+ sum_output_extra_size 0.00390625- sum_input_extra_size 0
+enc-MLP-gelu: current_extra_size = 36.0= prev_extra_size 36.00390625+ sum_output_extra_size 0- sum_input_extra_size 0.00390625
+enc-MLP-GEMM-2: current_extra_size = 36.001953125= prev_extra_size 36.0+ sum_output_extra_size 0.001953125- sum_input_extra_size 0
+enc-post-MLP-dropout: current_extra_size = 12.0= prev_extra_size 36.001953125+ sum_output_extra_size 0- sum_input_extra_size 24.001953125
+final-layernorm: current_extra_size = 12.0= prev_extra_size 12.0+ sum_output_extra_size 0- sum_input_extra_size 0
+gpt-post-process: current_extra_size = 12.0= prev_extra_size 12.0+ sum_output_extra_size 0- sum_input_extra_size 0
+working on encoder-embedding, mbs = 6, tp = 2, algo = 1 ... Hit identical op in cache!!!
+working on enc-1st-layernorm, mbs = 6, tp = 2, algo = 1 ... Hit identical op in cache!!!
+working on enc-attention-qkv, mbs = 6, tp = 2, algo = 1 ... 
+[results] enc-attention-qkv: fwd_compute = 6316.33 us, bwd_compute = 727.37 us, fwd_allocated = 72.0 MB, fwd_reserved = 72.0 MB, bwd_reserved = 324.0 MB.
+[results] enc-attention-qkv: fwd_compute = 6319.59 us, bwd_compute = 660.44 us, fwd_allocated = 72.0 MB, fwd_reserved = 72.0 MB, bwd_reserved = 324.0 MB.
+working on enc-attention-score, mbs = 6, tp = 2, algo = 1 ... Hit identical op in cache!!!
+working on enc-attention-softmax, mbs = 6, tp = 2, algo = 1 ... Hit identical op in cache!!!
+working on enc-attention-dropout, mbs = 6, tp = 2, algo = 1 ... Hit identical op in cache!!!
+working on enc-attention-context, mbs = 6, tp = 2, algo = 1 ... Hit identical op in cache!!!
+working on enc-attention-dense, mbs = 6, tp = 2, algo = 1 ... 
+[results] enc-attention-dense: fwd_compute = 2088.54 us, bwd_compute = 214.98 us, fwd_allocated = 24.0 MB, fwd_reserved = 0.0 MB, bwd_reserved = 86.0 MB.
+working on enc-post-attention-dropout, mbs = 6, tp = 2, algo = 1 ... Hit identical op in cache!!!
+working on enc-2nd-layernorm, mbs = 6, tp = 2, algo = 1 ... Hit identical op in cache!!!
+working on enc-MLP-GEMM-1, mbs = 6, tp = 2, algo = 1 ... 
+[results] enc-attention-dense: fwd_compute = 2087.90 us, bwd_compute = 350.80 us, fwd_allocated = 24.0 MB, fwd_reserved = 0.0 MB, bwd_reserved = 86.0 MB.
+[results] enc-MLP-GEMM-1: fwd_compute = 246.77 us, bwd_compute = 2815.09 us, fwd_allocated = 48.0 MB, fwd_reserved = 0.0 MB, bwd_reserved = 168.0 MB.
+[results] enc-MLP-GEMM-1: fwd_compute = 244.22 us, bwd_compute = 2812.34 us, fwd_allocated = 48.0 MB, fwd_reserved = 0.0 MB, bwd_reserved = 168.0 MB.
+working on enc-MLP-gelu, mbs = 6, tp = 2, algo = 1 ... Hit identical op in cache!!!
+working on enc-MLP-GEMM-2, mbs = 6, tp = 2, algo = 1 ... 
+[results] enc-MLP-GEMM-2: fwd_compute = 2262.08 us, bwd_compute = 477.26 us, fwd_allocated = 24.0 MB, fwd_reserved = 0.0 MB, bwd_reserved = 120.0 MB.
+working on enc-post-MLP-dropout, mbs = 6, tp = 2, algo = 1 ... Hit identical op in cache!!!
+working on final-layernorm, mbs = 6, tp = 2, algo = 1 ... Hit identical op in cache!!!
+working on gpt-post-process, mbs = 6, tp = 2, algo = 1 ... Hit identical op in cache!!!
+====== PROFILING RESULTS (gpt_350M, mbs = 6, tp = 2, algo = 1) ======
+[results] enc-MLP-GEMM-2: fwd_compute = 2260.91 us, bwd_compute = 478.42 us, fwd_allocated = 24.0 MB, fwd_reserved = 0.0 MB, bwd_reserved = 120.0 MB.
+encoder-embedding: current_extra_size = 0= prev_extra_size 0+ sum_output_extra_size 0- sum_input_extra_size 0
+encoder-embedding: current_extra_size = 0= prev_extra_size 0+ sum_output_extra_size 0- sum_input_extra_size 0
+enc-1st-layernorm: current_extra_size = 28.0= prev_extra_size 0+ sum_output_extra_size 28.0- sum_input_extra_size 0
+enc-1st-layernorm: current_extra_size = 28.0= prev_extra_size 0+ sum_output_extra_size 28.0- sum_input_extra_size 0
+enc-attention-qkv: current_extra_size = 42.0= prev_extra_size 28.0+ sum_output_extra_size 14.0- sum_input_extra_size 0
+enc-attention-qkv: current_extra_size = 42.0= prev_extra_size 28.0+ sum_output_extra_size 14.0- sum_input_extra_size 0
+enc-attention-score: current_extra_size = 42.0= prev_extra_size 42.0+ sum_output_extra_size 0- sum_input_extra_size 0
+enc-attention-score: current_extra_size = 42.0= prev_extra_size 42.0+ sum_output_extra_size 0- sum_input_extra_size 0
+enc-attention-softmax: current_extra_size = 42.0= prev_extra_size 42.0+ sum_output_extra_size 0- sum_input_extra_size 0
+enc-attention-softmax: current_extra_size = 42.0= prev_extra_size 42.0+ sum_output_extra_size 0- sum_input_extra_size 0
+enc-attention-dropout: current_extra_size = 42.0= prev_extra_size 42.0+ sum_output_extra_size 0- sum_input_extra_size 0
+enc-attention-dropout: current_extra_size = 42.0= prev_extra_size 42.0+ sum_output_extra_size 0- sum_input_extra_size 0
+enc-attention-context: current_extra_size = 28.0= prev_extra_size 42.0+ sum_output_extra_size 0- sum_input_extra_size 14.0
+enc-attention-context: current_extra_size = 28.0= prev_extra_size 42.0+ sum_output_extra_size 0- sum_input_extra_size 14.0
+enc-attention-dense: current_extra_size = 28.001953125= prev_extra_size 28.0+ sum_output_extra_size 0.001953125- sum_input_extra_size 0
+enc-attention-dense: current_extra_size = 28.001953125= prev_extra_size 28.0+ sum_output_extra_size 0.001953125- sum_input_extra_size 0
+enc-post-attention-dropout: current_extra_size = 0.0= prev_extra_size 28.001953125+ sum_output_extra_size 0- sum_input_extra_size 28.001953125
+enc-post-attention-dropout: current_extra_size = 0.0= prev_extra_size 28.001953125+ sum_output_extra_size 0- sum_input_extra_size 28.001953125
+enc-2nd-layernorm: current_extra_size = 28.0= prev_extra_size 0.0+ sum_output_extra_size 28.0- sum_input_extra_size 0
+enc-2nd-layernorm: current_extra_size = 28.0= prev_extra_size 0.0+ sum_output_extra_size 28.0- sum_input_extra_size 0
+enc-MLP-GEMM-1: current_extra_size = 28.00390625= prev_extra_size 28.0+ sum_output_extra_size 0.00390625- sum_input_extra_size 0
+enc-MLP-GEMM-1: current_extra_size = 28.00390625= prev_extra_size 28.0+ sum_output_extra_size 0.00390625- sum_input_extra_size 0
+enc-MLP-gelu: current_extra_size = 28.0= prev_extra_size 28.00390625+ sum_output_extra_size 0- sum_input_extra_size 0.00390625
+enc-MLP-gelu: current_extra_size = 28.0= prev_extra_size 28.00390625+ sum_output_extra_size 0- sum_input_extra_size 0.00390625
+enc-MLP-GEMM-2: current_extra_size = 28.001953125= prev_extra_size 28.0+ sum_output_extra_size 0.001953125- sum_input_extra_size 0
+enc-MLP-GEMM-2: current_extra_size = 28.001953125= prev_extra_size 28.0+ sum_output_extra_size 0.001953125- sum_input_extra_size 0
+enc-post-MLP-dropout: current_extra_size = 0.0= prev_extra_size 28.001953125+ sum_output_extra_size 0- sum_input_extra_size 28.001953125
+enc-post-MLP-dropout: current_extra_size = 0.0= prev_extra_size 28.001953125+ sum_output_extra_size 0- sum_input_extra_size 28.001953125
+final-layernorm: current_extra_size = 0.0= prev_extra_size 0.0+ sum_output_extra_size 0- sum_input_extra_size 0
+final-layernorm: current_extra_size = 0.0= prev_extra_size 0.0+ sum_output_extra_size 0- sum_input_extra_size 0
+gpt-post-process: current_extra_size = 0.0= prev_extra_size 0.0+ sum_output_extra_size 0- sum_input_extra_size 0
+gpt-post-process: current_extra_size = 0.0= prev_extra_size 0.0+ sum_output_extra_size 0- sum_input_extra_size 0
+working on encoder-embedding, mbs = 7, tp = 2, algo = 0 ... 
+[results] encoder-embedding: fwd_compute = 2777.85 us, bwd_compute = 1288.01 us, fwd_allocated = 42.1 MB, fwd_reserved = 41.9 MB, bwd_reserved = 168.0 MB.
+[results] encoder-embedding: fwd_compute = 2778.25 us, bwd_compute = 1293.84 us, fwd_allocated = 42.1 MB, fwd_reserved = 41.9 MB, bwd_reserved = 168.0 MB.
+working on enc-1st-layernorm, mbs = 7, tp = 2, algo = 0 ... 
+[results] enc-1st-layernorm: fwd_compute = 68.43 us, bwd_compute = 235.98 us, fwd_allocated = 28.1 MB, fwd_reserved = 0.0 MB, bwd_reserved = 224.0 MB.
+working on enc-attention-qkv, mbs = 7, tp = 2, algo = 0 ... 
+[results] enc-1st-layernorm: fwd_compute = 68.33 us, bwd_compute = 341.40 us, fwd_allocated = 28.1 MB, fwd_reserved = 0.0 MB, bwd_reserved = 224.0 MB.
+[results] enc-attention-qkv: fwd_compute = 319.68 us, bwd_compute = 3204.09 us, fwd_allocated = 42.0 MB, fwd_reserved = 28.0 MB, bwd_reserved = 262.0 MB.
+working on enc-attention-score, mbs = 7, tp = 2, algo = 0 ... 
+[results] enc-attention-qkv: fwd_compute = 322.43 us, bwd_compute = 3202.40 us, fwd_allocated = 42.0 MB, fwd_reserved = 28.0 MB, bwd_reserved = 262.0 MB.
+[results] enc-attention-score: fwd_compute = 495.67 us, bwd_compute = 674.35 us, fwd_allocated = 448.0 MB, fwd_reserved = 448.0 MB, bwd_reserved = 938.0 MB.
+[results] enc-attention-score: fwd_compute = 491.14 us, bwd_compute = 676.08 us, fwd_allocated = 448.0 MB, fwd_reserved = 448.0 MB, bwd_reserved = 938.0 MB.
+working on enc-attention-softmax, mbs = 7, tp = 2, algo = 0 ... 
+[results] enc-attention-softmax: fwd_compute = 535.91 us, bwd_compute = 757.07 us, fwd_allocated = 448.0 MB, fwd_reserved = 0.0 MB, bwd_reserved = 1344.0 MB.
+[results] enc-attention-softmax: fwd_compute = 536.51 us, bwd_compute = 750.58 us, fwd_allocated = 448.0 MB, fwd_reserved = 0.0 MB, bwd_reserved = 1344.0 MB.
+working on enc-attention-dropout, mbs = 7, tp = 2, algo = 0 ... 
+[results] enc-attention-dropout: fwd_compute = 818.10 us, bwd_compute = 681.72 us, fwd_allocated = 672.0 MB, fwd_reserved = 0.0 MB, bwd_reserved = 1792.0 MB.
+[results] enc-attention-dropout: fwd_compute = 818.46 us, bwd_compute = 703.47 us, fwd_allocated = 672.0 MB, fwd_reserved = 0.0 MB, bwd_reserved = 1792.0 MB.
+working on enc-attention-context, mbs = 7, tp = 2, algo = 0 ... 
+[results] enc-attention-context: fwd_compute = 372.98 us, bwd_compute = 835.76 us, fwd_allocated = 14.0 MB, fwd_reserved = 14.0 MB, bwd_reserved = 490.0 MB.
+working on enc-attention-dense, mbs = 7, tp = 2, algo = 0 ... 
+[results] enc-attention-context: fwd_compute = 372.30 us, bwd_compute = 825.51 us, fwd_allocated = 14.0 MB, fwd_reserved = 14.0 MB, bwd_reserved = 490.0 MB.
+[results] enc-attention-dense: fwd_compute = 2423.77 us, bwd_compute = 230.63 us, fwd_allocated = 28.0 MB, fwd_reserved = 0.0 MB, bwd_reserved = 100.0 MB.
+[results] enc-attention-dense: fwd_compute = 2424.01 us, bwd_compute = 151.84 us, fwd_allocated = 28.0 MB, fwd_reserved = 0.0 MB, bwd_reserved = 100.0 MB.
+working on enc-post-attention-dropout, mbs = 7, tp = 2, algo = 0 ... 
+[results] enc-post-attention-dropout: fwd_compute = 175.53 us, bwd_compute = 86.61 us, fwd_allocated = 42.0 MB, fwd_reserved = 28.0 MB, bwd_reserved = 220.0 MB.
+working on enc-2nd-layernorm, mbs = 7, tp = 2, algo = 0 ... 
+[results] enc-post-attention-dropout: fwd_compute = 177.55 us, bwd_compute = 195.60 us, fwd_allocated = 42.0 MB, fwd_reserved = 28.0 MB, bwd_reserved = 220.0 MB.
+[results] enc-2nd-layernorm: fwd_compute = 68.13 us, bwd_compute = 205.83 us, fwd_allocated = 28.1 MB, fwd_reserved = 0.0 MB, bwd_reserved = 224.0 MB.
+working on enc-MLP-GEMM-1, mbs = 7, tp = 2, algo = 0 ... 
+[results] enc-2nd-layernorm: fwd_compute = 68.25 us, bwd_compute = 286.61 us, fwd_allocated = 28.1 MB, fwd_reserved = 0.0 MB, bwd_reserved = 224.0 MB.
+[results] enc-MLP-GEMM-1: fwd_compute = 277.53 us, bwd_compute = 3101.71 us, fwd_allocated = 56.0 MB, fwd_reserved = 0.0 MB, bwd_reserved = 196.0 MB.
+working on enc-MLP-gelu, mbs = 7, tp = 2, algo = 0 ... 
+[results] enc-MLP-GEMM-1: fwd_compute = 280.87 us, bwd_compute = 3107.30 us, fwd_allocated = 56.0 MB, fwd_reserved = 0.0 MB, bwd_reserved = 196.0 MB.
+[results] enc-MLP-gelu: fwd_compute = 100.11 us, bwd_compute = 185.95 us, fwd_allocated = 56.0 MB, fwd_reserved = 0.0 MB, bwd_reserved = 332.0 MB.
+working on enc-MLP-GEMM-2, mbs = 7, tp = 2, algo = 0 ... 
+[results] enc-MLP-gelu: fwd_compute = 98.67 us, bwd_compute = 210.09 us, fwd_allocated = 56.0 MB, fwd_reserved = 0.0 MB, bwd_reserved = 332.0 MB.
+[results] enc-MLP-GEMM-2: fwd_compute = 2614.98 us, bwd_compute = 533.18 us, fwd_allocated = 28.0 MB, fwd_reserved = 0.0 MB, bwd_reserved = 140.0 MB.
+[results] enc-MLP-GEMM-2: fwd_compute = 2615.61 us, bwd_compute = 515.88 us, fwd_allocated = 28.0 MB, fwd_reserved = 0.0 MB, bwd_reserved = 140.0 MB.
+working on enc-post-MLP-dropout, mbs = 7, tp = 2, algo = 0 ... 
+[results] enc-post-MLP-dropout: fwd_compute = 176.08 us, bwd_compute = 86.29 us, fwd_allocated = 42.0 MB, fwd_reserved = 28.0 MB, bwd_reserved = 220.0 MB.
+working on final-layernorm, mbs = 7, tp = 2, algo = 0 ... 
+[results] enc-post-MLP-dropout: fwd_compute = 173.49 us, bwd_compute = 232.63 us, fwd_allocated = 42.0 MB, fwd_reserved = 28.0 MB, bwd_reserved = 220.0 MB.
+[results] final-layernorm: fwd_compute = 138.17 us, bwd_compute = 334.85 us, fwd_allocated = 56.1 MB, fwd_reserved = 0.0 MB, bwd_reserved = 112.0 MB.
+working on gpt-post-process, mbs = 7, tp = 2, algo = 0 ... 
+[results] final-layernorm: fwd_compute = 134.21 us, bwd_compute = 704.77 us, fwd_allocated = 56.1 MB, fwd_reserved = 0.0 MB, bwd_reserved = 112.0 MB.
+[results] gpt-post-process: fwd_compute = 12224.73 us, bwd_compute = 11556.13 us, fwd_allocated = 1400.2 MB, fwd_reserved = 699.8 MB, bwd_reserved = 0.0 MB.
+====== PROFILING RESULTS (gpt_350M, mbs = 7, tp = 2, algo = 0) ======
+[results] gpt-post-process: fwd_compute = 12101.70 us, bwd_compute = 11461.11 us, fwd_allocated = 1400.2 MB, fwd_reserved = 699.8 MB, bwd_reserved = 0.0 MB.
+encoder-embedding: current_extra_size = 0= prev_extra_size 0+ sum_output_extra_size 0- sum_input_extra_size 0
+enc-1st-layernorm: current_extra_size = 28.0= prev_extra_size 0+ sum_output_extra_size 28.0- sum_input_extra_size 0
+enc-attention-qkv: current_extra_size = 56.0= prev_extra_size 28.0+ sum_output_extra_size 28.0- sum_input_extra_size 0
+enc-attention-score: current_extra_size = 56.0= prev_extra_size 56.0+ sum_output_extra_size 0- sum_input_extra_size 0
+enc-attention-softmax: current_extra_size = 56.0= prev_extra_size 56.0+ sum_output_extra_size 0- sum_input_extra_size 0
+enc-attention-dropout: current_extra_size = 56.0= prev_extra_size 56.0+ sum_output_extra_size 0- sum_input_extra_size 0
+enc-attention-context: current_extra_size = 42.0= prev_extra_size 56.0+ sum_output_extra_size 0- sum_input_extra_size 14.0
+enc-attention-dense: current_extra_size = 42.001953125= prev_extra_size 42.0+ sum_output_extra_size 0.001953125- sum_input_extra_size 0
+enc-post-attention-dropout: current_extra_size = 14.0= prev_extra_size 42.001953125+ sum_output_extra_size 0- sum_input_extra_size 28.001953125
+enc-2nd-layernorm: current_extra_size = 42.0= prev_extra_size 14.0+ sum_output_extra_size 28.0- sum_input_extra_size 0
+enc-MLP-GEMM-1: current_extra_size = 42.00390625= prev_extra_size 42.0+ sum_output_extra_size 0.00390625- sum_input_extra_size 0
+enc-MLP-gelu: current_extra_size = 42.0= prev_extra_size 42.00390625+ sum_output_extra_size 0- sum_input_extra_size 0.00390625
+enc-MLP-GEMM-2: current_extra_size = 42.001953125= prev_extra_size 42.0+ sum_output_extra_size 0.001953125- sum_input_extra_size 0
+enc-post-MLP-dropout: current_extra_size = 14.0= prev_extra_size 42.001953125+ sum_output_extra_size 0- sum_input_extra_size 28.001953125
+final-layernorm: current_extra_size = 14.0= prev_extra_size 14.0+ sum_output_extra_size 0- sum_input_extra_size 0
+encoder-embedding: current_extra_size = 0= prev_extra_size 0+ sum_output_extra_size 0- sum_input_extra_size 0
+gpt-post-process: current_extra_size = 14.0= prev_extra_size 14.0+ sum_output_extra_size 0- sum_input_extra_size 0
+enc-1st-layernorm: current_extra_size = 28.0= prev_extra_size 0+ sum_output_extra_size 28.0- sum_input_extra_size 0
+enc-attention-qkv: current_extra_size = 56.0= prev_extra_size 28.0+ sum_output_extra_size 28.0- sum_input_extra_size 0
+enc-attention-score: current_extra_size = 56.0= prev_extra_size 56.0+ sum_output_extra_size 0- sum_input_extra_size 0
+enc-attention-softmax: current_extra_size = 56.0= prev_extra_size 56.0+ sum_output_extra_size 0- sum_input_extra_size 0
+enc-attention-dropout: current_extra_size = 56.0= prev_extra_size 56.0+ sum_output_extra_size 0- sum_input_extra_size 0
+enc-attention-context: current_extra_size = 42.0= prev_extra_size 56.0+ sum_output_extra_size 0- sum_input_extra_size 14.0
+enc-attention-dense: current_extra_size = 42.001953125= prev_extra_size 42.0+ sum_output_extra_size 0.001953125- sum_input_extra_size 0
+enc-post-attention-dropout: current_extra_size = 14.0= prev_extra_size 42.001953125+ sum_output_extra_size 0- sum_input_extra_size 28.001953125
+enc-2nd-layernorm: current_extra_size = 42.0= prev_extra_size 14.0+ sum_output_extra_size 28.0- sum_input_extra_size 0
+enc-MLP-GEMM-1: current_extra_size = 42.00390625= prev_extra_size 42.0+ sum_output_extra_size 0.00390625- sum_input_extra_size 0
+enc-MLP-gelu: current_extra_size = 42.0= prev_extra_size 42.00390625+ sum_output_extra_size 0- sum_input_extra_size 0.00390625
+enc-MLP-GEMM-2: current_extra_size = 42.001953125= prev_extra_size 42.0+ sum_output_extra_size 0.001953125- sum_input_extra_size 0
+enc-post-MLP-dropout: current_extra_size = 14.0= prev_extra_size 42.001953125+ sum_output_extra_size 0- sum_input_extra_size 28.001953125
+final-layernorm: current_extra_size = 14.0= prev_extra_size 14.0+ sum_output_extra_size 0- sum_input_extra_size 0
+gpt-post-process: current_extra_size = 14.0= prev_extra_size 14.0+ sum_output_extra_size 0- sum_input_extra_size 0
+working on encoder-embedding, mbs = 7, tp = 2, algo = 1 ... Hit identical op in cache!!!
+working on enc-1st-layernorm, mbs = 7, tp = 2, algo = 1 ... Hit identical op in cache!!!
+working on enc-attention-qkv, mbs = 7, tp = 2, algo = 1 ... 
+[results] enc-attention-qkv: fwd_compute = 7349.85 us, bwd_compute = 661.33 us, fwd_allocated = 84.0 MB, fwd_reserved = 84.0 MB, bwd_reserved = 360.0 MB.
+working on enc-attention-score, mbs = 7, tp = 2, algo = 1 ... Hit identical op in cache!!!
+working on enc-attention-softmax, mbs = 7, tp = 2, algo = 1 ... Hit identical op in cache!!!
+working on enc-attention-dropout, mbs = 7, tp = 2, algo = 1 ... Hit identical op in cache!!!
+working on enc-attention-context, mbs = 7, tp = 2, algo = 1 ... Hit identical op in cache!!!
+working on enc-attention-dense, mbs = 7, tp = 2, algo = 1 ... 
+[results] enc-attention-qkv: fwd_compute = 7349.44 us, bwd_compute = 753.83 us, fwd_allocated = 84.0 MB, fwd_reserved = 84.0 MB, bwd_reserved = 360.0 MB.
+[results] enc-attention-dense: fwd_compute = 2414.05 us, bwd_compute = 151.47 us, fwd_allocated = 28.0 MB, fwd_reserved = 0.0 MB, bwd_reserved = 100.0 MB.
+working on enc-post-attention-dropout, mbs = 7, tp = 2, algo = 1 ... Hit identical op in cache!!!
+working on enc-2nd-layernorm, mbs = 7, tp = 2, algo = 1 ... Hit identical op in cache!!!
+working on enc-MLP-GEMM-1, mbs = 7, tp = 2, algo = 1 ... 
+[results] enc-attention-dense: fwd_compute = 2413.65 us, bwd_compute = 262.68 us, fwd_allocated = 28.0 MB, fwd_reserved = 0.0 MB, bwd_reserved = 100.0 MB.
+[results] enc-MLP-GEMM-1: fwd_compute = 280.71 us, bwd_compute = 3102.30 us, fwd_allocated = 56.0 MB, fwd_reserved = 0.0 MB, bwd_reserved = 196.0 MB.
+[results] enc-MLP-GEMM-1: fwd_compute = 278.16 us, bwd_compute = 3100.47 us, fwd_allocated = 56.0 MB, fwd_reserved = 0.0 MB, bwd_reserved = 196.0 MB.
+working on enc-MLP-gelu, mbs = 7, tp = 2, algo = 1 ... Hit identical op in cache!!!
+working on enc-MLP-GEMM-2, mbs = 7, tp = 2, algo = 1 ... 
+[results] enc-MLP-GEMM-2: fwd_compute = 2612.70 us, bwd_compute = 516.71 us, fwd_allocated = 28.0 MB, fwd_reserved = 0.0 MB, bwd_reserved = 140.0 MB.
+working on enc-post-MLP-dropout, mbs = 7, tp = 2, algo = 1 ... Hit identical op in cache!!!
+working on final-layernorm, mbs = 7, tp = 2, algo = 1 ... Hit identical op in cache!!!
+working on gpt-post-process, mbs = 7, tp = 2, algo = 1 ... Hit identical op in cache!!!
+====== PROFILING RESULTS (gpt_350M, mbs = 7, tp = 2, algo = 1) ======
+[results] enc-MLP-GEMM-2: fwd_compute = 2612.61 us, bwd_compute = 548.59 us, fwd_allocated = 28.0 MB, fwd_reserved = 0.0 MB, bwd_reserved = 140.0 MB.
+[TOTAL PROFILING TIME] 20.184302 s

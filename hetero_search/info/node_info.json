@@ -1,0 +1,7 @@
+{
+    "0": {"GPU": "910B2", "GPU_NUM": 8 ,"NODE_NUM": 1}, 
+    "1": {"GPU": "910B3", "GPU_NUM": 8,"NODE_NUM": 1}, 
+    "2": {"GPU": "910B4", "GPU_NUM": 8,"NODE_NUM": 1},
+    "3": {"GPU": "910A", "GPU_NUM": 8,"NODE_NUM": 1}
+}
+    

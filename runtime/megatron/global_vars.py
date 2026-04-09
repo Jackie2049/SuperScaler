@@ -39,6 +39,7 @@ _GLOBAL_TOKENIZER = None
 _GLOBAL_TENSORBOARD_WRITER = None
 _GLOBAL_ADLR_AUTORESUME = None
 _GLOBAL_TIMERS = None
+_GLOBAL_MEMORY_RECORD = None
 
 PROFILING = os.environ.get("PROFILING", '1') == '1'
 
@@ -84,6 +85,10 @@ def get_timers():
     _ensure_var_is_initialized(_GLOBAL_TIMERS, 'timers')
     return _GLOBAL_TIMERS
 
+def get_memory_record():
+    """Return memory record."""
+    _ensure_var_is_initialized(_GLOBAL_MEMORY_RECORD, 'memory record')
+    return _GLOBAL_MEMORY_RECORD
 
 def set_global_variables(extra_args_provider=None, args_defaults={},
                          ignore_unknown_args=False):
@@ -97,6 +102,7 @@ def set_global_variables(extra_args_provider=None, args_defaults={},
     _set_tensorboard_writer(args)
     _set_adlr_autoresume(args)
     _set_timers()
+    _set_memory_record()
 
 
 def _parse_args(extra_args_provider=None, defaults={},
@@ -178,6 +184,11 @@ def _set_timers():
     _ensure_var_is_not_initialized(_GLOBAL_TIMERS, 'timers')
     _GLOBAL_TIMERS = Timers()
 
+def _set_memory_record():
+    """Initialize memory record."""
+    global _GLOBAL_MEMORY_RECORD
+    _ensure_var_is_not_initialized(_GLOBAL_MEMORY_RECORD, 'memory record')
+    _GLOBAL_MEMORY_RECORD = MemoryRecord()
 
 def _ensure_var_is_initialized(var, name):
     """Make sure the input variable is not None."""
@@ -197,6 +208,8 @@ class _Timer:
         self.started_ = False
         self.start_time = time.time()
         self.logged_times = 0
+        self.start_time_list = []
+        self.end_time_list = []
 
     def start(self):
         """Start the timer."""
@@ -205,15 +218,17 @@ class _Timer:
             torch.cuda.synchronize()
             self.start_time = time.time()
             self.started_ = True
+            self.record_time(self.start_time,True)
 
     def stop(self):
         """Stop the timer."""
         if PROFILING:
             assert self.started_, 'timer is not started'
             torch.cuda.synchronize()
-            self.elapsed_ += (time.time() - self.start_time)
+            end_time = time.time()
+            self.elapsed_ += (end_time - self.start_time)
             self.started_ = False
-
+            self.record_time(end_time,False)
     def start_v2(self):
         """Start the timer."""
         assert not self.started_, f"{self.name_} timer has already been started"
@@ -251,13 +266,19 @@ class _Timer:
             self.start()
         return elapsed_
 
+    def record_time(self, time,start=True):
+        if start:
+            self.start_time_list.append(time)
+        else:
+            self.end_time_list.append(time)
 
 class Timers:
     """Group of timers."""
 
     def __init__(self):
         self.timers = {}
-
+        self.time_to_csv =[["iteration","name", "index", "start_time", "end_time","time"]]
+        self.warm = True
     def __call__(self, name):
         if name not in self.timers:
             self.timers[name] = _Timer(name)
@@ -306,3 +327,63 @@ class Timers:
             print(string, flush=True)
 
         return time_to_csv
+
+    def save_record_time(self, names,iteration):
+
+        if(self.warm):
+            for name in names:
+                self.timers[name].start_time_list = []
+                self.timers[name].end_time_list = []
+            return
+        for name in names:
+            start_time_list = self.timers[name].start_time_list
+            end_time_list = self.timers[name].end_time_list
+            for i in range(len(start_time_list)):
+                self.time_to_csv.append([iteration,name, i, start_time_list[i], end_time_list[i], end_time_list[i] - start_time_list[i]])
+            self.timers[name].start_time_list = []
+            self.timers[name].end_time_list = []
+    
+    def clear_record_time(self, names):
+        for name in names:
+            self.timers[name].start_time_list = []
+            self.timers[name].end_time_list = []
+
+    def get_record_time(self):
+        return self.time_to_csv
+
+
+class MemoryRecord():
+    def __init__(self):
+        self.records = []
+        self.warm = True
+    def record(self, tag):
+        if(self.warm):
+            return
+        torch.cuda.synchronize()
+        allocated = torch.cuda.memory_allocated()
+        reserved = torch.cuda.memory_reserved()
+        self.records.append({
+            "tag": tag,
+            "allocated_MB": allocated / 1024**2,
+            "reserved_MB": reserved / 1024**2,
+            "max_allocated_MB": torch.cuda.max_memory_allocated() / 1024**2,
+            "max_reserved_MB": torch.cuda.max_memory_reserved() / 1024**2,
+            "inactive_MB": (reserved - allocated) / 1024**2,
+            "timestamp": time.time()
+        })
+    def save(self, filename):
+        import json
+        with open(filename, "w") as f:
+            json.dump(self.records, f, indent=4)
+
+
+    def record_activation(self, tag, key ,value):
+        if(self.warm):
+            return
+        torch.cuda.synchronize()
+        allocated = torch.cuda.memory_allocated()
+        reserved = torch.cuda.memory_reserved()
+        self.records.append({
+            "tag": tag,
+            f"{key}": value,
+        })
